@@ -99,8 +99,9 @@ func New(cfg Config) *Engine {
 	if cfg.Protocol == "" {
 		cfg.Protocol = "ARQ"
 	}
-	cfg.Callsign = strings.ToUpper(strings.TrimSpace(cfg.Callsign))
+	cfg.Callsign = canonicalCallsign(cfg.Callsign)
 	cfg.Grid = strings.ToUpper(strings.TrimSpace(cfg.Grid))
+	cfg.Aux = canonicalAux(cfg.Aux)
 	e := &Engine{
 		cfg:     cfg,
 		now:     time.Now(),
@@ -142,9 +143,9 @@ func (e *Engine) SetListen(v bool) {
 // SetCallsign updates MYCALL / grid / aux.
 func (e *Engine) SetCallsign(call, grid string, aux []string) {
 	e.mu.Lock()
-	e.cfg.Callsign = strings.ToUpper(strings.TrimSpace(call))
+	e.cfg.Callsign = canonicalCallsign(call)
 	e.cfg.Grid = strings.ToUpper(strings.TrimSpace(grid))
-	e.cfg.Aux = append([]string(nil), aux...)
+	e.cfg.Aux = canonicalAux(aux)
 	e.mu.Unlock()
 }
 
@@ -194,7 +195,7 @@ func (e *Engine) Call(target string, repeats int) error {
 	if e.cfg.Callsign == "" {
 		return fmt.Errorf("arq: MYCALL not set")
 	}
-	target = strings.ToUpper(strings.TrimSpace(target))
+	target = canonicalCallsign(target)
 	if !frame.ValidCallsign(e.cfg.Callsign) || !frame.ValidCallsign(target) {
 		return fmt.Errorf("arq: invalid callsign")
 	}
@@ -227,7 +228,7 @@ func (e *Engine) Ping(target string, repeats int) error {
 	if repeats < 1 {
 		repeats = 1
 	}
-	enc, err := frame.EncodePing(e.cfg.Callsign, strings.ToUpper(target))
+	enc, err := frame.EncodePing(e.cfg.Callsign, canonicalCallsign(target))
 	if err != nil {
 		return err
 	}
@@ -418,8 +419,10 @@ func (e *Engine) onDecodedLocked(dec frame.Decoded) {
 
 func (e *Engine) onIDLocked(dec frame.Decoded) {
 	if len(dec.Payload) >= 12 {
-		call, _ := frame.Unpack6(dec.Payload[0:6])
-		grid, _ := frame.Unpack6(dec.Payload[6:12])
+		call, grid, err := frame.DecodeIDPayload(dec.Payload)
+		if err != nil {
+			return
+		}
 		e.inbox = append(e.inbox, Event{Kind: "id", Tag: "IDF", Text: call + " " + grid, Payload: dec.Payload})
 		e.noteLocked("STATUS ID " + call)
 	}
@@ -435,8 +438,10 @@ func (e *Engine) onPingLocked(dec frame.Decoded, info frame.Info) {
 	if len(dec.Payload) < 12 {
 		return
 	}
-	caller, _ := frame.Unpack6(dec.Payload[0:6])
-	target, _ := frame.Unpack6(dec.Payload[6:12])
+	caller, target, err := frame.DecodeStationPair(dec.Payload)
+	if err != nil {
+		return
+	}
 	e.noteLocked("PENDING")
 	e.noteLocked(fmt.Sprintf("PING %s>%s 10 %d", caller, target, dec.Quality))
 	if e.state != StateDISC || !e.cfg.Listen || !e.isLocal(target) {
@@ -462,8 +467,11 @@ func (e *Engine) onConReqLocked(dec frame.Decoded, info frame.Info) {
 		e.noteLocked("CANCELPENDING")
 		return
 	}
-	caller, _ := frame.Unpack6(dec.Payload[0:6])
-	target, _ := frame.Unpack6(dec.Payload[6:12])
+	caller, target, err := frame.DecodeStationPair(dec.Payload)
+	if err != nil {
+		e.noteLocked("CANCELPENDING")
+		return
+	}
 	e.noteLocked("PENDING")
 	if e.state != StateDISC || !e.cfg.Listen {
 		e.noteLocked("CANCELPENDING")
@@ -473,15 +481,16 @@ func (e *Engine) onConReqLocked(dec frame.Decoded, info frame.Info) {
 		e.noteLocked("CANCELPENDING")
 		return
 	}
+	pending := frame.SessionID(caller, target)
 	reqBW, forced := conReqBW(info.Name)
 	neg, ok := e.negotiateBW(reqBW, forced)
 	if !ok {
-		e.sendControlFFLocked(0x2E)
+		e.sendControlSIDLocked(0x2E, pending)
 		e.noteLocked("REJECTEDBW " + caller)
 		return
 	}
 	e.remote = caller
-	e.sessionID = frame.SessionID(caller, target)
+	e.sessionID = pending
 	e.bw = neg
 	e.answering = true
 	e.calling = false
@@ -570,6 +579,16 @@ func (e *Engine) onControlLocked(dec frame.Decoded, info frame.Info) {
 		e.sendControlLocked(0x2C, false)
 	case "END":
 		e.resetLocked(true)
+	case "ConRejBusy", "ConRejBW":
+		if e.calling && dec.SessionID == e.sessionID {
+			remote := e.remote
+			e.resetLocked(true)
+			if info.Name == "ConRejBusy" {
+				e.noteLocked("REJECTEDBUSY " + remote)
+			} else {
+				e.noteLocked("REJECTEDBW " + remote)
+			}
+		}
 	}
 }
 
@@ -764,8 +783,8 @@ func (e *Engine) sendControlLocked(typ byte, await bool) {
 	e.queueEncLocked(enc, await)
 }
 
-func (e *Engine) sendControlFFLocked(typ byte) {
-	enc, err := frame.EncodeControl(typ, 0xFF)
+func (e *Engine) sendControlSIDLocked(typ, sessionID byte) {
+	enc, err := frame.EncodeControl(typ, sessionID)
 	if err != nil {
 		return
 	}
@@ -852,16 +871,37 @@ func (e *Engine) resetLocked(notify bool) {
 }
 
 func (e *Engine) isLocal(call string) bool {
-	call = strings.ToUpper(strings.TrimSpace(call))
+	call = canonicalCallsign(call)
 	if call == e.cfg.Callsign {
 		return true
 	}
 	for _, a := range e.cfg.Aux {
-		if strings.ToUpper(strings.TrimSpace(a)) == call {
+		if a == call {
 			return true
 		}
 	}
 	return false
+}
+
+func canonicalCallsign(s string) string {
+	if canon, err := frame.CanonicalStationID(s); err == nil {
+		return canon
+	}
+	return strings.ToUpper(strings.TrimSpace(s))
+}
+
+func canonicalAux(aux []string) []string {
+	if len(aux) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(aux))
+	for _, a := range aux {
+		a = canonicalCallsign(a)
+		if a != "" {
+			out = append(out, a)
+		}
+	}
+	return out
 }
 
 func (e *Engine) negotiateBW(req int, forced bool) (int, bool) {
@@ -950,12 +990,14 @@ func conAckType(bw int) byte {
 func conReqBW(name string) (int, bool) {
 	forced := strings.HasSuffix(name, "F")
 	switch {
-	case strings.Contains(name, "200"):
-		return 200, forced
-	case strings.Contains(name, "500"):
-		return 500, forced
+	case strings.Contains(name, "2000"):
+		return 2000, forced
 	case strings.Contains(name, "1000"):
 		return 1000, forced
+	case strings.Contains(name, "500"):
+		return 500, forced
+	case strings.Contains(name, "200"):
+		return 200, forced
 	default:
 		return 2000, forced
 	}
@@ -963,12 +1005,14 @@ func conReqBW(name string) (int, bool) {
 
 func conAckBW(name string) int {
 	switch {
-	case strings.Contains(name, "200"):
-		return 200
-	case strings.Contains(name, "500"):
-		return 500
+	case strings.Contains(name, "2000"):
+		return 2000
 	case strings.Contains(name, "1000"):
 		return 1000
+	case strings.Contains(name, "500"):
+		return 500
+	case strings.Contains(name, "200"):
+		return 200
 	default:
 		return 2000
 	}

@@ -250,6 +250,16 @@ func runDecodeWAV(path string) error {
 	}
 	fmt.Printf("type=0x%02X name=%s session=0x%02X quality=%d payload=%q\n",
 		dec.Type, dec.Name, dec.SessionID, dec.Quality, dec.Payload)
+	switch {
+	case dec.Name == "IDFrame":
+		if call, grid, err := frame.DecodeIDPayload(dec.Payload); err == nil {
+			fmt.Printf("id call=%s grid=%s\n", call, grid)
+		}
+	case dec.Name == "Ping" || strings.HasPrefix(dec.Name, "ConReq"):
+		if caller, target, err := frame.DecodeStationPair(dec.Payload); err == nil {
+			fmt.Printf("stations caller=%s target=%s\n", caller, target)
+		}
+	}
 	return nil
 }
 

@@ -84,8 +84,8 @@ func init() {
 	set(0x24, "IDLE", KindControl, Mod4FSK, 1, 50, 0, 0, 200, 60, false)
 	set(0x29, "DISC", KindControl, Mod4FSK, 1, 50, 0, 0, 200, 60, false)
 	set(0x2C, "END", KindControl, Mod4FSK, 1, 50, 0, 0, 200, 60, false)
-	set(0x2D, "ConRejBusy", KindControl, Mod4FSK, 1, 50, 0, 0, 200, 60, true)
-	set(0x2E, "ConRejBW", KindControl, Mod4FSK, 1, 50, 0, 0, 200, 60, true)
+	set(0x2D, "ConRejBusy", KindControl, Mod4FSK, 1, 50, 0, 0, 200, 60, false)
+	set(0x2E, "ConRejBW", KindControl, Mod4FSK, 1, 50, 0, 0, 200, 60, false)
 
 	set(0x30, "IDFrame", KindID, Mod4FSK, 1, 50, 12, 4, 200, 50, true)
 	set(0x31, "ConReq200M", KindConnect, Mod4FSK, 1, 50, 12, 4, 200, 50, true)

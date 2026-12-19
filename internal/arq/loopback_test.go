@@ -234,6 +234,72 @@ func TestCallsignValidationRejectsBadTarget(t *testing.T) {
 	}
 }
 
+func TestConReqSSIDConnectAndSessionID(t *testing.T) {
+	a := New(Config{Callsign: "N0CALL-7", Grid: "FN31", Bandwidth: "500MAX", Listen: true, FrameTimeout: 2 * time.Second, MaxRetries: 8})
+	b := New(Config{Callsign: "W1AW-12", Grid: "FN42", Bandwidth: "500MAX", Listen: true, FrameTimeout: 2 * time.Second, MaxRetries: 8})
+	now := time.Unix(1_700_000_000, 0)
+	a.SetNow(now)
+	b.SetNow(now)
+	if err := a.Call("W1AW-12", 5); err != nil {
+		t.Fatal(err)
+	}
+	now = waitConnected(t, a, b, now)
+	if a.sessionID != frame.SessionID("N0CALL-7", "W1AW-12") || b.sessionID != a.sessionID {
+		t.Fatalf("session IDs A=0x%02X B=0x%02X", a.sessionID, b.sessionID)
+	}
+	_ = now
+}
+
+func TestConRejBWCarriesPendingSessionID(t *testing.T) {
+	b := New(Config{Callsign: "W1AW", Grid: "FN42", Bandwidth: "200FORCED", Listen: true})
+	req, err := frame.EncodeConReq(0x38, "N0CALL-7", "W1AW")
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.FeedDecoded(frame.Decoded{Type: req.Type, SessionID: 0xFF, Name: "ConReq2000F", Payload: req.Payload})
+	pcm := b.TakeTX()
+	if len(pcm) == 0 {
+		t.Fatal("expected ConRejBW transmission")
+	}
+	padded := append(append([]int16(nil), pcm...), make([]int16, 400)...)
+	dec, err := frame.Demodulate(padded)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := frame.SessionID("N0CALL-7", "W1AW")
+	if dec.Type != 0x2E {
+		t.Fatalf("reject type 0x%02X, want ConRejBW", dec.Type)
+	}
+	if dec.SessionID != want {
+		t.Fatalf("ConRejBW session 0x%02X, want pending 0x%02X", dec.SessionID, want)
+	}
+	if dec.SessionID == 0xFF {
+		t.Fatal("ConRejBW must not use session ID 0xFF")
+	}
+}
+
+func TestConRejBusyAbortsCaller(t *testing.T) {
+	a := New(Config{Callsign: "N0CALL", Listen: true})
+	if err := a.Call("W1AW", 3); err != nil {
+		t.Fatal(err)
+	}
+	sid := frame.SessionID("N0CALL", "W1AW")
+	a.FeedDecoded(frame.Decoded{Type: 0x2D, SessionID: sid, Name: "ConRejBusy"})
+	if a.State() != StateDISC {
+		t.Fatalf("caller state %s after ConRejBusy", a.State())
+	}
+	notes := collectNotes(a)
+	found := false
+	for _, n := range notes {
+		if n == "REJECTEDBUSY W1AW" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("missing REJECTEDBUSY note: %v", notes)
+	}
+}
+
 func TestPingAckLoopback(t *testing.T) {
 	a, b := pair()
 	now := time.Unix(1_700_000_000, 0)
