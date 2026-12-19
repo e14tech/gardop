@@ -1,0 +1,5 @@
+/gardop
+/bin/
+*.wav
+*.test
+coverage.out
