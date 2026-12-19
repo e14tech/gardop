@@ -160,8 +160,9 @@ func DecodeIDPayload(payload []byte) (call, grid string, err error) {
 	return call, grid, nil
 }
 
-// EncodeData packs a 4FSK (or catalogued) data frame. v0.1 modulates 4FSK bodies;
-// PSK/QAM payloads are still packed so WAV fixtures can be inspected.
+// EncodeData packs a 4FSK or PSK/QAM data frame. Each carrier (or 600-baud
+// block) is independently length-prefixed, CRC-16 keyed by frame type, and
+// Reed-Solomon protected, matching the ardopcf wire format.
 func EncodeData(frameType, sessionID byte, payload []byte) (Encoded, error) {
 	info, ok := Lookup(frameType)
 	if !ok || info.Kind != KindData {

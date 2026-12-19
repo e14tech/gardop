@@ -16,7 +16,7 @@ import (
 	"github.com/e14tech/gardop/internal/rig"
 )
 
-const version = "0.2.0"
+const version = "0.3.0"
 
 func main() {
 	port := flag.Int("port", host.DefaultCommandPort, "TCP command port (data port is port+1)")
@@ -29,8 +29,8 @@ func main() {
 	listAudio := flag.Bool("list-audio", false, "list capture and playback devices and exit")
 	audioBackend := flag.String("audio", "auto", "audio backend: auto|malgo|nosound|wav")
 	txDelayMs := flag.Int("tx-delay-ms", 100, "PTT lead-in delay in milliseconds before the leader")
-	encodeWAV := flag.String("encode-wav", "", "write a 12 kHz 4FSK test frame to this WAV path")
-	decodeWAV := flag.String("decode-wav", "", "decode an ARDOP 4FSK frame from this WAV path")
+	encodeWAV := flag.String("encode-wav", "", "write a 12 kHz ARDOP test frame to this WAV path")
+	decodeWAV := flag.String("decode-wav", "", "decode an ARDOP frame from this WAV path")
 	frameType := flag.String("frame", "4FSK.200.50S", "frame type name or hex for -encode-wav")
 	payload := flag.String("payload", "gardop", "payload text for -encode-wav data frames")
 	showVersion := flag.Bool("version", false, "print version and exit")

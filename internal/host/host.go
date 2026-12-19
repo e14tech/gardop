@@ -19,7 +19,7 @@ import (
 
 const (
 	DefaultCommandPort = 8515
-	VersionString      = "gardop_0.2.0"
+	VersionString      = "gardop_0.3.0"
 )
 
 // Modem is the live ARQ and audio hook. A nil modem leaves the host in
@@ -698,8 +698,9 @@ func (s *Server) broadcast(msg string) {
 	}
 	s.mu.Unlock()
 	for _, c := range clients {
-		_ = c.SetWriteDeadline(time.Now().Add(2 * time.Second))
+		_ = c.SetWriteDeadline(time.Now().Add(10 * time.Second))
 		_, _ = io.WriteString(c, msg+"\r")
+		_ = c.SetWriteDeadline(time.Time{})
 	}
 }
 

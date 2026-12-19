@@ -38,10 +38,18 @@ func Modulate(enc Encoded, leaderMs int) ([]int16, error) {
 	out = append(out, headerSamples(enc.Bytes[0], enc.Bytes[1])...)
 
 	if len(enc.Bytes) > 2 {
-		if info.Mod != Mod4FSK {
-			return nil, fmt.Errorf("frame: v0.1 modulates 4FSK bodies only (%s is %s)", info.Name, info.Mod)
+		switch info.Mod {
+		case Mod4FSK:
+			out = append(out, fskBodySamples(info.Baud, enc.Bytes[2:])...)
+		case Mod4PSK, Mod8PSK, Mod16QAM:
+			body, err := pskBodySamples(info, enc.Bytes[2:])
+			if err != nil {
+				return nil, err
+			}
+			out = append(out, body...)
+		default:
+			return nil, fmt.Errorf("frame: unsupported modulation %s for %s", info.Mod, info.Name)
 		}
-		out = append(out, fskBodySamples(info.Baud, enc.Bytes[2:])...)
 	}
 	return out, nil
 }

@@ -17,7 +17,7 @@ type Decoded struct {
 }
 
 // Demodulate finds the first ARDOP frame in samples and recovers its header
-// and, for 4FSK bodies, the payload.
+// and, for 4FSK or PSK/QAM bodies, the payload.
 func Demodulate(samples []int16) (Decoded, error) {
 	if len(samples) < 240*8 {
 		return Decoded{}, fmt.Errorf("frame: buffer too short")
@@ -39,6 +39,13 @@ func Demodulate(samples []int16) (Decoded, error) {
 			return dec, nil
 		}
 		last = err
+		if dec.Type != 0 && IsData(dec.Type) {
+			adv := start + FrameLen(dec.Type, DefaultLeaderMs)
+			if adv > pos {
+				pos = adv
+				continue
+			}
+		}
 		pos = start + 240
 	}
 	if last != nil {
@@ -59,6 +66,13 @@ func DemodulateAll(samples []int16) []Decoded {
 		start += pos
 		dec, err := demodulateAt(samples, start, freqOff)
 		if err != nil {
+			if dec.Type != 0 && IsData(dec.Type) {
+				adv := start + FrameLen(dec.Type, DefaultLeaderMs)
+				if adv > pos {
+					pos = adv
+					continue
+				}
+			}
 			pos = start + 240
 			continue
 		}
@@ -86,29 +100,37 @@ func demodulateAt(samples []int16, start int, freqOff float64) (Decoded, error) 
 	bodyStart := bestStart + 10*240
 	need := EncodedBodyLen(ft)
 	if need > 0 {
-		if info.Mod != Mod4FSK {
-			return Decoded{
-				Type: ft, SessionID: sid, Name: info.Name,
-				Encoded: enc, Offset: start, Quality: int(score * 100),
-			}, nil
+		var body, payload []byte
+		var err error
+		quality := int(score * 100)
+		switch info.Mod {
+		case Mod4FSK:
+			sps := SampleRate / info.Baud
+			nsym := need * 4
+			if bodyStart+nsym*sps > len(samples) {
+				return Decoded{}, fmt.Errorf("frame: truncated %s body", info.Name)
+			}
+			body, payload, err = decodeFSKBody(samples, bodyStart, info, ft, freqOff)
+		case Mod4PSK, Mod8PSK, Mod16QAM:
+			nsym := PSKBodySymbols(ft)
+			if bodyStart+nsym*pskSamplesPerSym > len(samples) {
+				return Decoded{}, fmt.Errorf("frame: truncated %s body", info.Name)
+			}
+			body, payload, quality, err = decodePSKBody(samples, bodyStart, info, ft, freqOff)
+		default:
+			return Decoded{}, fmt.Errorf("frame: unsupported modulation %s", info.Mod)
 		}
-		sps := SampleRate / info.Baud
-		nsym := need * 4
-		if bodyStart+nsym*sps > len(samples) {
-			return Decoded{}, fmt.Errorf("frame: truncated %s body", info.Name)
-		}
-		body, payload, err := decodeFSKBody(samples, bodyStart, info, ft, freqOff)
 		if err != nil {
 			return Decoded{
 				Type: ft, SessionID: sid, Name: info.Name,
-				Encoded: enc, Offset: start, Quality: int(score * 100),
+				Encoded: enc, Offset: start, Quality: quality,
 			}, err
 		}
 		enc = append(enc, body...)
 		return Decoded{
 			Type: ft, SessionID: sid, Name: info.Name,
 			Payload: payload, Encoded: enc, Offset: start,
-			Quality: int(score * 100),
+			Quality: quality,
 		}, nil
 	}
 	return Decoded{
@@ -588,7 +610,11 @@ func frameSampleLen(t byte, leaderMs int) int {
 	n := leaderMs*SampleRate/1000 + 10*240
 	need := EncodedBodyLen(t)
 	if need > 0 && info.Baud > 0 {
-		n += need * 4 * (SampleRate / info.Baud)
+		if IsPSK(t) {
+			n += PSKBodySymbols(t) * pskSamplesPerSym
+		} else {
+			n += need * 4 * (SampleRate / info.Baud)
+		}
 	}
 	return n
 }

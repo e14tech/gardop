@@ -28,6 +28,10 @@ func TestCatalogHasStandardTypes(t *testing.T) {
 	if info.Baud != 600 || info.DataLen != 600 || info.RSLen != 150 {
 		t.Fatalf("unexpected 4FSK.2000.600 descriptor: %+v", info)
 	}
+	info = MustLookup(0x74)
+	if info.Mod != Mod16QAM || info.Carriers != 8 || info.DataLen != 128 || info.RSLen != 64 {
+		t.Fatalf("unexpected 16QAM.2000.100 descriptor: %+v", info)
+	}
 }
 
 func TestPacked6AndSessionID(t *testing.T) {

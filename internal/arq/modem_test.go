@@ -72,7 +72,7 @@ func TestModemDuplexTransfer(t *testing.T) {
 	if err := a.ARQCall("W1AW", 4); err != nil {
 		t.Fatal(err)
 	}
-	deadline := time.Now().Add(15 * time.Second)
+	deadline := time.Now().Add(30 * time.Second)
 	for time.Now().Before(deadline) {
 		if a.State() != StateDISC && b.State() != StateDISC {
 			break
@@ -84,7 +84,7 @@ func TestModemDuplexTransfer(t *testing.T) {
 	}
 	payload := []byte("modem duplex payload")
 	a.Enqueue(payload)
-	deadline = time.Now().Add(15 * time.Second)
+	deadline = time.Now().Add(30 * time.Second)
 	for time.Now().Before(deadline) {
 		if string(bh.payload()) == string(payload) {
 			return

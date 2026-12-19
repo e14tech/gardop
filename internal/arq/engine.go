@@ -1,4 +1,4 @@
-// Package arq implements the ARDOP 1 ARQ state machine over 4FSK frames.
+// Package arq implements the ARDOP 1 ARQ state machine over 4FSK and PSK/QAM frames.
 package arq
 
 import (
@@ -56,6 +56,15 @@ type Engine struct {
 	lastOdd   int // -1 unknown, 0 even, 1 odd
 	quality   int
 
+	modeIdx    int
+	ackCtr     int
+	nakCtr     int
+	avgQuality int
+	modeWorked [16]int
+	modeTried  [16]int
+	shiftUp    int
+	shiftDn    int
+
 	outbox []byte
 	inbox  []Event
 
@@ -77,6 +86,7 @@ type Engine struct {
 	fecMode     bool
 
 	decoder *frame.StreamDecoder
+	decMu   sync.Mutex
 }
 
 // New returns an engine in DISC.
@@ -278,9 +288,14 @@ func (e *Engine) FECSend() {
 
 // FeedPCM demodulates streaming audio and advances the protocol.
 func (e *Engine) FeedPCM(samples []int16) {
+	// Decode outside the protocol lock so a long PSK/QAM search cannot
+	// stall Poll, TakeTX, or host DISCONNECT.
+	e.decMu.Lock()
+	frames, failed := e.decoder.FeedFrames(samples)
+	e.decMu.Unlock()
+
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	frames, failed := e.decoder.FeedFrames(samples)
 	for _, dec := range frames {
 		e.onDecodedLocked(dec)
 	}
@@ -358,6 +373,15 @@ func (e *Engine) onTimeoutLocked() {
 		}
 		e.resetLocked(true)
 		return
+	}
+	if e.connected && e.lastEnc.Type != 0 && frame.IsData(e.lastEnc.Type) {
+		e.nakCtr++
+		e.ackCtr = 0
+		e.gearshiftLocked()
+		if e.modeShiftedLocked() {
+			e.sendDataLocked()
+			return
+		}
 	}
 	if len(e.lastTX) > 0 {
 		e.pending = append([]int16(nil), e.lastTX...)
@@ -492,6 +516,7 @@ func (e *Engine) onConReqLocked(dec frame.Decoded, info frame.Info) {
 	e.remote = caller
 	e.sessionID = pending
 	e.bw = neg
+	e.resetGearshiftLocked()
 	e.answering = true
 	e.calling = false
 	ackType := conAckType(neg)
@@ -521,6 +546,7 @@ func (e *Engine) onConAckLocked(dec frame.Decoded, info frame.Info) {
 			return
 		}
 		e.bw = bw
+		e.resetGearshiftLocked()
 		e.sessionID = dec.SessionID
 		if e.sessionID == 0xFF {
 			e.sessionID = frame.SessionID(e.cfg.Callsign, e.remote)
@@ -620,6 +646,10 @@ func (e *Engine) onACKLocked(dec frame.Decoded) {
 			e.outbox = e.outbox[n:]
 			e.odd = !e.odd
 			e.noteLocked(fmt.Sprintf("BUFFER %d", len(e.outbox)))
+			e.computeQualityAvgLocked(e.quality)
+			e.ackCtr++
+			e.nakCtr = 0
+			e.gearshiftLocked()
 		}
 		e.idleSince = e.now
 		e.maybeSendLocked()
@@ -637,9 +667,17 @@ func (e *Engine) onNAKLocked(dec frame.Decoded) {
 	e.awaiting = false
 	e.retries++
 	e.quality = frame.QualityFromACKNAK(dec.Type)
+	e.computeQualityAvgLocked(e.quality)
+	e.nakCtr++
+	e.ackCtr = 0
+	e.gearshiftLocked()
 	if e.retries > e.cfg.MaxRetries {
 		e.sendControlLocked(0x29, true)
 		e.discSent = true
+		return
+	}
+	if e.lastEnc.Type != 0 && frame.IsData(e.lastEnc.Type) && e.modeShiftedLocked() {
+		e.sendDataLocked()
 		return
 	}
 	if len(e.lastTX) > 0 {
@@ -733,29 +771,114 @@ func (e *Engine) sendFECLocked() {
 }
 
 func (e *Engine) dataTypeLocked() byte {
-	var even byte
-	switch {
-	case e.bw <= 200:
-		even = 0x48 // 4FSK.200.50S
-	case e.bw <= 500:
-		if e.quality >= 80 {
-			even = 0x4A // 4FSK.500.100
-		} else {
-			even = 0x4C
-		}
-	default:
-		if e.quality >= 85 && e.bw >= 2000 {
-			even = 0x7C
-		} else if e.quality >= 80 {
-			even = 0x4A
-		} else {
-			even = 0x4C
-		}
+	modes := dataModesForBW(e.bw)
+	idx := e.modeIdx
+	if idx < 0 {
+		idx = 0
 	}
+	if idx >= len(modes) {
+		idx = len(modes) - 1
+	}
+	even := modes[idx]
 	if e.odd {
 		even |= 1
 	}
 	return even
+}
+
+func dataModesForBW(bw int) []byte {
+	switch {
+	case bw <= 200:
+		return []byte{0x48, 0x42, 0x40, 0x44, 0x46}
+	case bw <= 500:
+		return []byte{0x48, 0x42, 0x40, 0x50, 0x52, 0x54}
+	case bw <= 1000:
+		return []byte{0x4C, 0x4A, 0x50, 0x60, 0x62, 0x64}
+	default:
+		return []byte{0x4C, 0x4A, 0x50, 0x60, 0x70, 0x72, 0x74}
+	}
+}
+
+func shiftUpThresholds(bw int) []int {
+	switch {
+	case bw <= 200:
+		return []int{82, 84, 84, 85, 0}
+	case bw <= 500:
+		return []int{80, 84, 84, 75, 79, 0}
+	case bw <= 1000:
+		return []int{80, 80, 80, 80, 75, 0}
+	default:
+		return []int{80, 80, 80, 76, 85, 75, 0}
+	}
+}
+
+func (e *Engine) resetGearshiftLocked() {
+	e.modeIdx = 0
+	e.ackCtr = 0
+	e.nakCtr = 0
+	e.avgQuality = 0
+	e.modeWorked = [16]int{}
+	e.modeTried = [16]int{}
+}
+
+func (e *Engine) computeQualityAvgLocked(q int) {
+	if e.avgQuality == 0 {
+		e.avgQuality = q
+		return
+	}
+	e.avgQuality = int(float64(e.avgQuality)*0.5 + 0.5*float64(q) + 0.5)
+}
+
+func (e *Engine) gearshiftLocked() {
+	modes := dataModesForBW(e.bw)
+	if e.modeIdx < 0 {
+		e.modeIdx = 0
+	}
+	if e.modeIdx >= len(modes) {
+		e.modeIdx = len(modes) - 1
+	}
+	downNAKs := 2
+	if e.modeWorked[e.modeIdx] == 0 {
+		downNAKs = 1
+	}
+	if e.ackCtr > 0 {
+		e.modeWorked[e.modeIdx]++
+	} else if e.nakCtr > 0 {
+		// counted by caller
+	}
+	if e.modeIdx > 0 && e.nakCtr >= downNAKs {
+		e.modeIdx--
+		e.avgQuality = 0
+		e.nakCtr = 0
+		e.ackCtr = 0
+		e.shiftDn++
+		e.noteLocked("STATUS ShiftDown " + frame.Name(modes[e.modeIdx]))
+		return
+	}
+	thresh := shiftUpThresholds(e.bw)
+	if e.modeIdx < len(modes)-1 && e.ackCtr >= 2 && e.avgQuality > thresh[e.modeIdx] {
+		if len(e.outbox) <= frame.DataCapacity(modes[e.modeIdx]) {
+			return
+		}
+		next := e.modeIdx + 1
+		if e.modeTried[next] > 0 && e.modeWorked[next] == 0 && e.ackCtr < 5 {
+			return
+		}
+		e.modeTried[next]++
+		e.modeIdx = next
+		e.avgQuality = 0
+		e.nakCtr = 0
+		e.ackCtr = 0
+		e.shiftUp++
+		e.noteLocked("STATUS ShiftUp " + frame.Name(modes[e.modeIdx]))
+	}
+}
+
+func (e *Engine) modeShiftedLocked() bool {
+	if e.lastEnc.Type == 0 || !frame.IsData(e.lastEnc.Type) {
+		return false
+	}
+	return e.lastEnc.Type&^1 != e.dataTypeLocked()&^1
 }
 
 func (e *Engine) sendConReqLocked() {
@@ -857,8 +980,11 @@ func (e *Engine) resetLocked(notify bool) {
 	e.retries = 0
 	e.odd = false
 	e.lastOdd = -1
+	e.resetGearshiftLocked()
 	e.outbox = nil
+	e.decMu.Lock()
 	e.decoder.Reset()
+	e.decMu.Unlock()
 	if notify {
 		e.noteLocked("NEWSTATE DISC")
 		if was {
