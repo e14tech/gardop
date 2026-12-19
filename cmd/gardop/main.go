@@ -1,0 +1,180 @@
+package main
+
+import (
+	"flag"
+	"fmt"
+	"os"
+	"os/signal"
+	"strings"
+	"syscall"
+
+	"github.com/e14tech/gardop/internal/frame"
+	"github.com/e14tech/gardop/internal/host"
+	"github.com/e14tech/gardop/internal/rig"
+)
+
+const version = "0.1.0"
+
+func main() {
+	port := flag.Int("port", host.DefaultCommandPort, "TCP command port (data port is port+1)")
+	rigKind := flag.String("rig", "none", "radio control: none|rigctld|flrig")
+	rigAddr := flag.String("rig-addr", "", "rigctld or flrig address (defaults 127.0.0.1:4532 / 127.0.0.1:12345)")
+	call := flag.String("call", "", "station callsign")
+	grid := flag.String("grid", "", "Maidenhead gridsquare")
+	encodeWAV := flag.String("encode-wav", "", "write a 12 kHz 4FSK test frame to this WAV path")
+	decodeWAV := flag.String("decode-wav", "", "decode an ARDOP 4FSK frame from this WAV path")
+	frameType := flag.String("frame", "4FSK.200.50S", "frame type name or hex for -encode-wav")
+	payload := flag.String("payload", "gardop", "payload text for -encode-wav data frames")
+	showVersion := flag.Bool("version", false, "print version and exit")
+	flag.Parse()
+
+	if *showVersion {
+		fmt.Printf("gardop %s\n", version)
+		return
+	}
+
+	if *encodeWAV != "" {
+		if err := runEncodeWAV(*encodeWAV, *frameType, *payload, *call, *grid); err != nil {
+			fmt.Fprintf(os.Stderr, "encode-wav: %v\n", err)
+			os.Exit(1)
+		}
+		return
+	}
+	if *decodeWAV != "" {
+		if err := runDecodeWAV(*decodeWAV); err != nil {
+			fmt.Fprintf(os.Stderr, "decode-wav: %v\n", err)
+			os.Exit(1)
+		}
+		return
+	}
+
+	ctrl, err := openRig(*rigKind, *rigAddr)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "rig: %v\n", err)
+		os.Exit(1)
+	}
+	defer ctrl.Close()
+
+	srv := host.New(host.Config{
+		CommandPort: *port,
+		Callsign:    *call,
+		Grid:        *grid,
+		Rig:         ctrl,
+	})
+	if err := srv.ListenAndServe(); err != nil {
+		fmt.Fprintf(os.Stderr, "listen: %v\n", err)
+		os.Exit(1)
+	}
+	fmt.Printf("gardop %s listening command %s data %s\n", version, srv.CommandAddr(), srv.DataAddr())
+
+	ch := make(chan os.Signal, 1)
+	signal.Notify(ch, os.Interrupt, syscall.SIGTERM)
+	<-ch
+	_ = srv.Close()
+}
+
+func openRig(kind, addr string) (rig.Controller, error) {
+	switch strings.ToLower(kind) {
+	case "", "none":
+		return &rig.Noop{}, nil
+	case "rigctld":
+		return rig.DialRigctld(addr)
+	case "flrig":
+		return rig.DialFlrig(addr)
+	default:
+		return nil, fmt.Errorf("unknown rig %q", kind)
+	}
+}
+
+func runEncodeWAV(path, frameName, payload, call, grid string) error {
+	typ, err := parseFrameType(frameName)
+	if err != nil {
+		return err
+	}
+	info, ok := frame.Lookup(typ)
+	if !ok {
+		return fmt.Errorf("unknown frame type")
+	}
+	var enc frame.Encoded
+	switch info.Kind {
+	case frame.KindData:
+		enc, err = frame.EncodeData(typ, 0xFF, []byte(payload))
+	case frame.KindID:
+		if call == "" {
+			call = "N0CALL"
+		}
+		enc, err = frame.EncodeID(call, grid)
+	case frame.KindConnect:
+		if strings.HasPrefix(info.Name, "ConReq") {
+			if call == "" {
+				call = "N0CALL"
+			}
+			enc, err = frame.EncodeConReq(typ, call, payload)
+		} else if strings.HasPrefix(info.Name, "ConAck") {
+			enc, err = frame.EncodeConAck(typ, 0x5A, 240)
+		} else {
+			err = fmt.Errorf("unsupported connect frame %s", info.Name)
+		}
+	case frame.KindPing:
+		if info.Name == "Ping" {
+			if call == "" {
+				call = "N0CALL"
+			}
+			enc, err = frame.EncodePing(call, payload)
+		} else {
+			enc = frame.EncodePingAck(10, 80)
+		}
+	default:
+		enc, err = frame.EncodeControl(typ, 0x5A)
+	}
+	if err != nil {
+		return err
+	}
+	pcm, err := frame.Modulate(enc, frame.DefaultLeaderMs)
+	if err != nil {
+		return err
+	}
+	if err := frame.WriteWAVFile(path, pcm); err != nil {
+		return err
+	}
+	fmt.Printf("wrote %s (%s, %d samples)\n", path, info.Name, len(pcm))
+	return nil
+}
+
+func runDecodeWAV(path string) error {
+	pcm, err := frame.ReadWAVFile(path)
+	if err != nil {
+		return err
+	}
+	dec, err := frame.Demodulate(pcm)
+	if err != nil {
+		return err
+	}
+	fmt.Printf("type=0x%02X name=%s session=0x%02X quality=%d payload=%q\n",
+		dec.Type, dec.Name, dec.SessionID, dec.Quality, dec.Payload)
+	return nil
+}
+
+func parseFrameType(s string) (byte, error) {
+	s = strings.TrimSpace(s)
+	if strings.HasPrefix(s, "0x") || strings.HasPrefix(s, "0X") {
+		var v byte
+		_, err := fmt.Sscanf(s, "0x%02X", &v)
+		if err != nil {
+			_, err = fmt.Sscanf(s, "0x%02x", &v)
+		}
+		return v, err
+	}
+	want := strings.ToUpper(s)
+	for i := 0; i < 256; i++ {
+		info, ok := frame.Lookup(byte(i))
+		if !ok {
+			continue
+		}
+		name := strings.ToUpper(info.Name)
+		if name == want || strings.TrimSuffix(name, ".E") == want || strings.TrimSuffix(name, ".O") == want {
+			return byte(i), nil
+		}
+	}
+	return 0, fmt.Errorf("unknown frame %q", s)
+}
