@@ -26,11 +26,25 @@ func Demodulate(samples []int16) (Decoded, error) {
 	padded := make([]int16, len(samples)+64)
 	copy(padded, samples)
 	samples = padded
-	start, freqOff, ok := findLeader(samples)
-	if !ok {
-		return Decoded{}, fmt.Errorf("frame: leader not found")
+	pos := 0
+	var last error
+	for pos+240*8 < len(samples) {
+		start, freqOff, ok := findLeader(samples[pos:])
+		if !ok {
+			break
+		}
+		start += pos
+		dec, err := demodulateAt(samples, start, freqOff)
+		if err == nil {
+			return dec, nil
+		}
+		last = err
+		pos = start + 240
 	}
-	return demodulateAt(samples, start, freqOff)
+	if last != nil {
+		return Decoded{}, last
+	}
+	return Decoded{}, fmt.Errorf("frame: leader not found")
 }
 
 // DemodulateAll recovers every frame that can be located in samples.
@@ -85,7 +99,10 @@ func demodulateAt(samples []int16, start int, freqOff float64) (Decoded, error) 
 		}
 		body, payload, err := decodeFSKBody(samples, bodyStart, info, ft, freqOff)
 		if err != nil {
-			return Decoded{}, err
+			return Decoded{
+				Type: ft, SessionID: sid, Name: info.Name,
+				Encoded: enc, Offset: start, Quality: int(score * 100),
+			}, err
 		}
 		enc = append(enc, body...)
 		return Decoded{
@@ -100,31 +117,187 @@ func demodulateAt(samples []int16, start int, freqOff float64) (Decoded, error) 
 	}, nil
 }
 
+// MaxCFOHz is the carrier-frequency offset the 4FSK leader/header search
+// is required to tolerate, matching the ARDOP ±200 Hz acquisition window.
+const MaxCFOHz = 200.0
+
 func findLeader(samples []int16) (int, float64, bool) {
 	const sym = 240
 	if len(samples) < 8*sym {
 		return 0, 0, false
 	}
-	// Prefer coherent correlation when the leader phase pattern is intact.
-	if pos, off, ok := findLeaderNCC(samples); ok {
-		return pos, off, true
+	searchFrom := 0
+	for searchFrom+8*sym <= len(samples) {
+		pos, off, ok := findLeaderCoarse(samples[searchFrom:])
+		if !ok {
+			return 0, 0, false
+		}
+		pos += searchFrom
+		rpos, roff, rok := refineLeader(samples, pos, off)
+		if rok {
+			return rpos, roff, true
+		}
+		epos, eoff, eok := refineLeaderEnvelope(samples, pos, off)
+		if eok {
+			return epos, eoff, true
+		}
+		searchFrom = pos + 40
 	}
-	// Frequency-shifted leaders keep the two-tone envelope even when the
-	// phase-reset template no longer correlates. Detect that envelope.
-	return findLeaderEnvelope(samples)
+	return 0, 0, false
 }
 
-func findLeaderNCC(samples []int16) (int, float64, bool) {
-	limit := len(samples) - 12*240
+// findLeaderCoarse walks the buffer in short hops and scores the two-tone
+// leader envelope across ±MaxCFOHz. A coarse hit is enough to bound the
+// later NCC refinement so a ±200 Hz search stays cheap.
+func findLeaderCoarse(samples []int16) (int, float64, bool) {
+	const (
+		sym  = 240
+		hop  = 40
+		need = 6
+	)
+	if len(samples) < 8*sym {
+		return 0, 0, false
+	}
+	limit := len(samples) - sym
+	run := 0
+	start := 0
+	bestOff := 0.0
+	bestScore := 0.0
+	for pos := 0; pos <= limit; pos += hop {
+		win := samples[pos : pos+sym]
+		sc, off := leaderEnvelopeScore(win)
+		if sc > 0.62 {
+			if run == 0 {
+				start = pos
+				bestScore = sc
+				bestOff = off
+			} else if sc > bestScore {
+				bestScore = sc
+				bestOff = off
+			}
+			run++
+			if run >= need {
+				return start, bestOff, true
+			}
+		} else {
+			run = 0
+		}
+	}
+	return 0, 0, false
+}
+
+func leaderEnvelopeScore(win []int16) (float64, float64) {
+	if rms(win) < 600 {
+		return 0, 0
+	}
+	best, bestOff := 0.0, 0.0
+	for off := -MaxCFOHz; off <= MaxCFOHz; off += 10 {
+		eLead := goertzel(win, 1475+off) + goertzel(win, 1525+off)
+		eSide := goertzel(win, 1350+off) + goertzel(win, 1650+off) + 1
+		sc := eLead / (eLead + eSide)
+		if sc > best {
+			best, bestOff = sc, off
+		}
+	}
+	return best, bestOff
+}
+
+func rms(win []int16) float64 {
+	if len(win) == 0 {
+		return 0
+	}
+	var e float64
+	for _, s := range win {
+		e += float64(s) * float64(s)
+	}
+	return math.Sqrt(e / float64(len(win)))
+}
+
+func refineLeaderEnvelope(samples []int16, coarsePos int, coarseOff float64) (int, float64, bool) {
+	bestPos, bestOff, best := coarsePos, coarseOff, 0.0
+	lo := coarsePos - 240
+	if lo < 0 {
+		lo = 0
+	}
+	hi := coarsePos + 240
+	if hi+6*240 > len(samples) {
+		hi = len(samples) - 6*240
+	}
+	if hi < lo {
+		return 0, 0, false
+	}
+	for pos := lo; pos <= hi; pos += 4 {
+		score, off := multiSymbolEnvelope(samples[pos:], coarseOff)
+		if score > best {
+			best, bestPos, bestOff = score, pos, off
+		}
+	}
+	if best < 0.62 {
+		return 0, 0, false
+	}
+	// 1-sample / 1 Hz polish.
+	for pos := bestPos - 4; pos <= bestPos+4; pos++ {
+		if pos < 0 || pos+6*240 > len(samples) {
+			continue
+		}
+		score, off := multiSymbolEnvelope(samples[pos:], bestOff)
+		if score > best {
+			best, bestPos, bestOff = score, pos, off
+		}
+	}
+	return bestPos, bestOff, true
+}
+
+func multiSymbolEnvelope(samples []int16, around float64) (float64, float64) {
+	if len(samples) < 6*240 {
+		return 0, around
+	}
+	bestOff, best := around, 0.0
+	for off := around - 12; off <= around+12; off += 2 {
+		var sum float64
+		for i := 0; i < 6; i++ {
+			win := samples[i*240 : (i+1)*240]
+			eLead := goertzel(win, 1475+off) + goertzel(win, 1525+off)
+			eSide := goertzel(win, 1350+off) + goertzel(win, 1650+off) + 1
+			sum += eLead / (eLead + eSide)
+		}
+		sum /= 6
+		if sum > best {
+			best, bestOff = sum, off
+		}
+	}
+	return best, bestOff
+}
+
+func refineLeader(samples []int16, coarsePos int, coarseOff float64) (int, float64, bool) {
+	tmplLen := 12 * 240
+	if len(samples) < 8*240 {
+		return 0, 0, false
+	}
+	if len(samples) < tmplLen {
+		tmplLen = 8 * 240
+	}
+	limit := len(samples) - tmplLen
 	if limit < 0 {
 		return 0, 0, false
 	}
+	lo := coarsePos - 240
+	if lo < 0 {
+		lo = 0
+	}
+	hi := coarsePos + 240
+	if hi > limit {
+		hi = limit
+	}
 	bestPos := -1
 	bestNCC := 0.0
-	bestOff := 0.0
-	for _, off := range []float64{0, -8, 8, -16, 16, -4, 4, -12, 12} {
+	bestOff := coarseOff
+	for off := coarseOff - 20; off <= coarseOff+20; off += 4 {
+		if off < -MaxCFOHz-10 || off > MaxCFOHz+10 {
+			continue
+		}
 		lead, leadE := leaderTemplate(off)
-		for pos := 0; pos <= limit; pos += 8 {
+		for pos := lo; pos <= hi; pos += 4 {
 			ncc := nccAt(samples, pos, lead, leadE)
 			if ncc > bestNCC {
 				bestNCC = ncc
@@ -137,64 +310,31 @@ func findLeaderNCC(samples []int16) (int, float64, bool) {
 		return 0, 0, false
 	}
 	lead, leadE := leaderTemplate(bestOff)
-	lo := bestPos - 8
-	if lo < 0 {
-		lo = 0
+	slo := bestPos - 6
+	if slo < 0 {
+		slo = 0
 	}
-	hi := bestPos + 8
-	if hi > limit {
-		hi = limit
+	shi := bestPos + 6
+	if shi > limit {
+		shi = limit
 	}
-	for p := lo; p <= hi; p++ {
+	for p := slo; p <= shi; p++ {
 		v := nccAt(samples, p, lead, leadE)
 		if v > bestNCC {
 			bestNCC = v
 			bestPos = p
 		}
 	}
+	// Fine CFO search around the NCC peak.
+	for off := bestOff - 4; off <= bestOff+4; off += 1 {
+		lead, leadE = leaderTemplate(off)
+		v := nccAt(samples, bestPos, lead, leadE)
+		if v > bestNCC {
+			bestNCC = v
+			bestOff = off
+		}
+	}
 	return bestPos, bestOff, true
-}
-
-func findLeaderEnvelope(samples []int16) (int, float64, bool) {
-	const sym = 240
-	nwin := len(samples) / sym
-	if nwin < 8 {
-		return 0, 0, false
-	}
-	scores := make([]float64, nwin)
-	offs := make([]float64, nwin)
-	for i := 0; i < nwin; i++ {
-		win := samples[i*sym : (i+1)*sym]
-		best, bestOff := 0.0, 0.0
-		for _, off := range []float64{0, -8, 8, -16, 16} {
-			eLead := goertzel(win, 1475+off) + goertzel(win, 1525+off)
-			eSide := goertzel(win, 1350+off) + goertzel(win, 1650+off) + 1
-			sc := eLead / (eLead + eSide)
-			if sc > best {
-				best, bestOff = sc, off
-			}
-		}
-		scores[i] = best
-		offs[i] = bestOff
-	}
-	run := 0
-	start := 0
-	for i := 0; i < nwin; i++ {
-		if scores[i] > 0.62 {
-			if run == 0 {
-				start = i
-			}
-			run++
-			if run >= 6 {
-				// Back up to the first strong symbol of this run.
-				off := offs[start]
-				return start * sym, off, true
-			}
-		} else {
-			run = 0
-		}
-	}
-	return 0, 0, false
 }
 
 func leaderTemplate(freqOff float64) ([]float64, float64) {
@@ -220,6 +360,9 @@ func leaderTemplate(freqOff float64) ([]float64, float64) {
 }
 
 func nccAt(samples []int16, pos int, lead []float64, leadE float64) float64 {
+	if pos < 0 || pos+len(lead) > len(samples) {
+		return 0
+	}
 	var corr, energy float64
 	for i, lv := range lead {
 		s := float64(samples[pos+i])
@@ -240,7 +383,7 @@ func locateHeader(samples []int16, leaderStart int, freqOff float64) (int, byte,
 	for n := 11; n >= 5; n-- {
 		order = append(order, n)
 	}
-	offsets := []float64{freqOff, 0, freqOff - 4, freqOff + 4, -8, 8, -16, 16}
+	offsets := cfoNeighborhood(freqOff)
 	for _, nsym := range order {
 		hs := leaderStart + nsym*240
 		if hs < 0 || hs+10*240 > len(samples) {
@@ -248,7 +391,7 @@ func locateHeader(samples []int16, leaderStart int, freqOff float64) (int, byte,
 		}
 		bestStart, bestType, bestSID, bestScore, bestOff := -1, byte(0), byte(0), -1.0, freqOff
 		for _, off := range offsets {
-			for delta := -16; delta <= 16; delta++ {
+			for _, delta := range timingDeltas(24) {
 				cand := hs + delta
 				if cand < 0 || cand+10*240 > len(samples) {
 					continue
@@ -271,19 +414,23 @@ func decodeFSKBody(samples []int16, bodyStart int, info Info, frameType byte, fr
 	sps := SampleRate / info.Baud
 	nsym := need * 4
 	var lastErr error
-	for _, off := range []float64{freqOff, 0, freqOff - 4, freqOff + 4} {
-		for delta := -8; delta <= 8; delta++ {
-			start := bodyStart + delta
-			if start < 0 || start+nsym*sps > len(samples) {
-				continue
+	clocks := []float64{float64(sps), float64(sps) - 0.25, float64(sps) + 0.25, float64(sps) - 0.5, float64(sps) + 0.5}
+	for _, off := range cfoNeighborhood(freqOff) {
+		for _, clock := range clocks {
+			span := int(float64(nsym)*clock) + 2
+			for _, delta := range timingDeltas(24) {
+				start := bodyStart + delta
+				if start < 0 || start+span > len(samples) {
+					continue
+				}
+				body := demodFSKClock(samples[start:], info.Baud, off, clock, nsym)
+				enc := append([]byte{frameType, 0}, body...)
+				payload, err := DecodeBody(frameType, enc)
+				if err == nil {
+					return body, payload, nil
+				}
+				lastErr = err
 			}
-			body := demodFSK(samples[start:start+nsym*sps], info.Baud, off)
-			enc := append([]byte{frameType, 0}, body...)
-			payload, err := DecodeBody(frameType, enc)
-			if err == nil {
-				return body, payload, nil
-			}
-			lastErr = err
 		}
 	}
 	if lastErr == nil {
@@ -319,12 +466,32 @@ func readHeader(samples []int16, freqOff float64) (byte, byte, float64, bool) {
 func demodFSK(samples []int16, baud int, freqOff float64) []byte {
 	sps := SampleRate / baud
 	nsym := len(samples) / sps
+	return demodFSKClock(samples, baud, freqOff, float64(sps), nsym)
+}
+
+func demodFSKClock(samples []int16, baud int, freqOff, sps float64, nsym int) []byte {
+	if sps < 8 {
+		sps = float64(SampleRate / baud)
+	}
 	nbytes := nsym / 4
 	out := make([]byte, nbytes)
+	nom := SampleRate / baud
 	for i := 0; i < nbytes; i++ {
 		var b byte
 		for k := 0; k < 4; k++ {
-			sym := samples[(i*4+k)*sps : (i*4+k+1)*sps]
+			symIndex := i*4 + k
+			start := int(float64(symIndex)*sps + 0.5)
+			end := start + nom
+			if start < 0 {
+				start = 0
+			}
+			if end > len(samples) {
+				end = len(samples)
+			}
+			if end-start < nom/2 {
+				return out
+			}
+			sym := samples[start:end]
 			idx := k
 			if baud == 600 {
 				idx = 0 // 600 baud does not invert alternate symbols
@@ -335,6 +502,28 @@ func demodFSK(samples []int16, baud int, freqOff float64) []byte {
 		out[i] = b
 	}
 	return out
+}
+
+func timingDeltas(max int) []int {
+	out := make([]int, 0, 2*max+1)
+	out = append(out, 0)
+	for d := 1; d <= max; d++ {
+		out = append(out, d, -d)
+	}
+	return out
+}
+
+func cfoNeighborhood(freqOff float64) []float64 {
+	out := []float64{freqOff}
+	for d := 2.0; d <= 12; d += 2 {
+		out = append(out, freqOff-d, freqOff+d)
+	}
+	return out
+}
+
+// FrameLen returns the PCM length of a modulated frame, including leader.
+func FrameLen(t byte, leaderMs int) int {
+	return frameSampleLen(t, leaderMs)
 }
 
 func detectTone(sym []int16, baud int, freqOff float64, symIndex int) (byte, float64) {

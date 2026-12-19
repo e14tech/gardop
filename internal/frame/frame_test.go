@@ -212,6 +212,142 @@ func Test4FSKRoundTripAWGNAndOffset(t *testing.T) {
 	})
 }
 
+func Test4FSKCFOTolerance(t *testing.T) {
+	sid := SessionID("N0CALL", "W1AW")
+	enc, err := EncodeData(0x48, sid, []byte("cfo frame"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, hz := range []float64{-200, -150, -100, -50, 50, 100, 150, 200} {
+		hz := hz
+		t.Run(formatHz(hz), func(t *testing.T) {
+			dec := roundTrip(t, enc, func(pcm []int16) []int16 {
+				return ApplyFrequencyOffset(pcm, hz)
+			})
+			if !bytes.Equal(dec.Payload, []byte("cfo frame")) {
+				t.Fatalf("CFO %.0f Hz payload %q", hz, dec.Payload)
+			}
+		})
+	}
+
+	ack, err := EncodeControl(ACKType(90), sid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	roundTrip(t, ack, func(pcm []int16) []int16 {
+		return ApplyFrequencyOffset(pcm, 175)
+	})
+}
+
+func Test4FSKSampleClockDrift(t *testing.T) {
+	sid := SessionID("N0CALL", "W1AW")
+	enc, err := EncodeData(0x4C, sid, []byte("clock drift payload!!"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	dec := roundTrip(t, enc, func(pcm []int16) []int16 {
+		return resamplePPM(pcm, 400)
+	})
+	if !bytes.Equal(dec.Payload, []byte("clock drift payload!!")) {
+		t.Fatalf("drift payload %q", dec.Payload)
+	}
+}
+
+func TestStreamDecoderChunked500Hz(t *testing.T) {
+	enc, err := EncodeData(0x4A, 0x11, []byte("modem duplex payload"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	pcm, err := Modulate(enc, DefaultLeaderMs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pcm = append(pcm, make([]int16, 480)...)
+	d := NewStreamDecoder()
+	var got []Decoded
+	for i := 0; i < len(pcm); i += 360 {
+		j := i + 360
+		if j > len(pcm) {
+			j = len(pcm)
+		}
+		got = append(got, d.Feed(pcm[i:j])...)
+	}
+	if len(got) != 1 || got[0].Type != 0x4A || !bytes.Equal(got[0].Payload, []byte("modem duplex payload")) {
+		t.Fatalf("chunked 500 Hz decode %+v", got)
+	}
+}
+
+func TestStreamDecoderFindsFrame(t *testing.T) {
+	enc, err := EncodeData(0x48, 0x5A, []byte("stream"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	pcm, err := Modulate(enc, DefaultLeaderMs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := NewStreamDecoder()
+	var got []Decoded
+	chunk := 360
+	padded := append(make([]int16, 500), pcm...)
+	padded = append(padded, make([]int16, 500)...)
+	for i := 0; i < len(padded); i += chunk {
+		j := i + chunk
+		if j > len(padded) {
+			j = len(padded)
+		}
+		got = append(got, d.Feed(padded[i:j])...)
+	}
+	if len(got) != 1 || !bytes.Equal(got[0].Payload, []byte("stream")) {
+		t.Fatalf("stream decode %+v", got)
+	}
+}
+
+func formatHz(hz float64) string {
+	if hz < 0 {
+		return "neg" + itoa(int(-hz))
+	}
+	return "pos" + itoa(int(hz))
+}
+
+func itoa(n int) string {
+	if n == 0 {
+		return "0"
+	}
+	var b [8]byte
+	i := len(b)
+	for n > 0 {
+		i--
+		b[i] = byte('0' + n%10)
+		n /= 10
+	}
+	return string(b[i:])
+}
+
+func resamplePPM(samples []int16, ppm float64) []int16 {
+	if len(samples) == 0 {
+		return samples
+	}
+	ratio := 1 + ppm/1e6
+	n := int(float64(len(samples)) * ratio)
+	if n < 1 {
+		n = 1
+	}
+	out := make([]int16, n)
+	for i := 0; i < n; i++ {
+		src := float64(i) / ratio
+		j := int(src)
+		frac := src - float64(j)
+		if j+1 >= len(samples) {
+			out[i] = samples[len(samples)-1]
+			continue
+		}
+		v := float64(samples[j])*(1-frac) + float64(samples[j+1])*frac
+		out[i] = int16(v)
+	}
+	return out
+}
+
 func TestWAVModemRoundTrip(t *testing.T) {
 	enc, err := EncodeData(0x4C, 0x5A, []byte("wav loop"))
 	if err != nil {

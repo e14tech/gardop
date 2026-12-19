@@ -7,20 +7,28 @@ import (
 	"os/signal"
 	"strings"
 	"syscall"
+	"time"
 
+	"github.com/e14tech/gardop/internal/arq"
+	"github.com/e14tech/gardop/internal/audio"
 	"github.com/e14tech/gardop/internal/frame"
 	"github.com/e14tech/gardop/internal/host"
 	"github.com/e14tech/gardop/internal/rig"
 )
 
-const version = "0.1.0"
+const version = "0.2.0"
 
 func main() {
 	port := flag.Int("port", host.DefaultCommandPort, "TCP command port (data port is port+1)")
-	rigKind := flag.String("rig", "none", "radio control: none|rigctld|flrig")
+	rigKind := flag.String("rig", "none", "radio control: none|rigctld|flrig|xmlrpc")
 	rigAddr := flag.String("rig-addr", "", "rigctld or flrig address (defaults 127.0.0.1:4532 / 127.0.0.1:12345)")
 	call := flag.String("call", "", "station callsign")
 	grid := flag.String("grid", "", "Maidenhead gridsquare")
+	rxDevice := flag.String("rx-device", "", "capture device index or name substring")
+	txDevice := flag.String("tx-device", "", "playback device index or name substring")
+	listAudio := flag.Bool("list-audio", false, "list capture and playback devices and exit")
+	audioBackend := flag.String("audio", "auto", "audio backend: auto|malgo|nosound|wav")
+	txDelayMs := flag.Int("tx-delay-ms", 100, "PTT lead-in delay in milliseconds before the leader")
 	encodeWAV := flag.String("encode-wav", "", "write a 12 kHz 4FSK test frame to this WAV path")
 	decodeWAV := flag.String("decode-wav", "", "decode an ARDOP 4FSK frame from this WAV path")
 	frameType := flag.String("frame", "4FSK.200.50S", "frame type name or hex for -encode-wav")
@@ -30,6 +38,14 @@ func main() {
 
 	if *showVersion {
 		fmt.Printf("gardop %s\n", version)
+		return
+	}
+
+	if *listAudio {
+		if err := printAudioDevices(); err != nil {
+			fmt.Fprintf(os.Stderr, "list-audio: %v\n", err)
+			os.Exit(1)
+		}
 		return
 	}
 
@@ -55,12 +71,34 @@ func main() {
 	}
 	defer ctrl.Close()
 
+	stream, closer, err := openAudio(*audioBackend, *rxDevice, *txDevice)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "audio: %v\n", err)
+		os.Exit(1)
+	}
+	defer closer()
+
 	srv := host.New(host.Config{
 		CommandPort: *port,
 		Callsign:    *call,
 		Grid:        *grid,
 		Rig:         ctrl,
 	})
+	modem := arq.NewModem(arq.ModemConfig{
+		Engine: arq.Config{
+			Callsign:  *call,
+			Grid:      *grid,
+			Listen:    true,
+			Bandwidth: "2000MAX",
+			Protocol:  "ARQ",
+		},
+		Audio:   stream,
+		Rig:     ctrl,
+		Host:    srv,
+		TXDelay: time.Duration(*txDelayMs) * time.Millisecond,
+	})
+	srv.SetModem(modem)
+
 	if err := srv.ListenAndServe(); err != nil {
 		fmt.Fprintf(os.Stderr, "listen: %v\n", err)
 		os.Exit(1)
@@ -79,11 +117,71 @@ func openRig(kind, addr string) (rig.Controller, error) {
 		return &rig.Noop{}, nil
 	case "rigctld":
 		return rig.DialRigctld(addr)
-	case "flrig":
+	case "flrig", "xmlrpc":
 		return rig.DialFlrig(addr)
 	default:
 		return nil, fmt.Errorf("unknown rig %q", kind)
 	}
+}
+
+func openAudio(backend, rx, tx string) (audio.Stream, func(), error) {
+	dev, err := audio.OpenDevice(backend)
+	if err != nil {
+		if strings.EqualFold(backend, "auto") || backend == "" {
+			dev, err = audio.OpenDevice("nosound")
+		}
+		if err != nil {
+			return nil, func() {}, err
+		}
+	}
+	st, err := dev.Open(audio.StreamConfig{
+		RXDevice: rx,
+		TXDevice: tx,
+		PeriodMs: audio.DefaultPeriodMs,
+		Backend:  backend,
+	})
+	if err != nil && (strings.EqualFold(backend, "auto") || backend == "") {
+		_ = dev.Close()
+		dev, err = audio.OpenDevice("nosound")
+		if err == nil {
+			st, err = dev.Open(audio.StreamConfig{PeriodMs: audio.DefaultPeriodMs})
+		}
+	}
+	if err != nil {
+		_ = dev.Close()
+		return nil, func() {}, err
+	}
+	return st, func() {
+		_ = st.Close()
+		_ = dev.Close()
+	}, nil
+}
+
+func printAudioDevices() error {
+	devs, err := audio.ListDevices()
+	if err != nil {
+		return err
+	}
+	if len(devs) == 0 {
+		fmt.Println("no audio devices")
+		return nil
+	}
+	fmt.Println("capture:")
+	for _, d := range devs {
+		if d.Capture {
+			fmt.Printf("  [%d] %s\n", d.Index, d.Name)
+		}
+	}
+	fmt.Println("playback:")
+	for _, d := range devs {
+		if d.Playback {
+			fmt.Printf("  [%d] %s\n", d.Index, d.Name)
+		}
+	}
+	if !audio.Available() {
+		fmt.Println("live malgo backend unavailable (CGO disabled or nogardopaudio); using nosound")
+	}
+	return nil
 }
 
 func runEncodeWAV(path, frameName, payload, call, grid string) error {
