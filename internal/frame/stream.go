@@ -54,8 +54,11 @@ func (d *StreamDecoder) FeedFrames(samples []int16) (ok, failed []Decoded) {
 			break
 		}
 		info, known := Lookup(ft)
-		if !known || (info.Mod != Mod4FSK && info.Mod != ModNone && EncodedBodyLen(ft) > 0) {
-			// v0.2 decodes 4FSK bodies only; skip catalogued PSK/QAM frames.
+		if !known {
+			d.drop(need)
+			continue
+		}
+		if EncodedBodyLen(ft) > 0 && info.Mod != Mod4FSK && info.Mod != Mod4PSK && info.Mod != Mod8PSK && info.Mod != Mod16QAM {
 			d.drop(need)
 			continue
 		}

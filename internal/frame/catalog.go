@@ -1,5 +1,5 @@
-// Package frame implements the ARDOP 1 frame catalog, 12 kHz 4FSK modem,
-// payload codecs, and 16-bit PCM WAV I/O.
+// Package frame implements the ARDOP 1 frame catalog, 12 kHz 4FSK and
+// multi-carrier PSK/QAM modem, payload codecs, and 16-bit PCM WAV I/O.
 package frame
 
 import "fmt"
@@ -168,6 +168,53 @@ func IsData(t byte) bool {
 func Is4FSK(t byte) bool {
 	info, ok := Lookup(t)
 	return ok && info.Mod == Mod4FSK
+}
+
+// IsPSK reports whether the frame body is 4PSK, 8PSK, or 16QAM.
+func IsPSK(t byte) bool {
+	info, ok := Lookup(t)
+	return ok && (info.Mod == Mod4PSK || info.Mod == Mod8PSK || info.Mod == Mod16QAM)
+}
+
+// BitsPerSymbol returns the payload bits carried by one PSK/QAM symbol.
+func BitsPerSymbol(mod Modulation) int {
+	switch mod {
+	case Mod4PSK:
+		return 2
+	case Mod8PSK:
+		return 3
+	case Mod16QAM:
+		return 4
+	default:
+		return 0
+	}
+}
+
+// PSKCarrierHz returns the ARDOP 100-baud carrier plan for 1, 2, 4, or 8 carriers.
+func PSKCarrierHz(n int) []float64 {
+	switch n {
+	case 1:
+		return []float64{1500}
+	case 2:
+		return []float64{1400, 1600}
+	case 4:
+		return []float64{1200, 1400, 1600, 1800}
+	case 8:
+		return []float64{800, 1000, 1200, 1400, 1600, 1800, 2000, 2200}
+	default:
+		return nil
+	}
+}
+
+// PSKBodySymbols is the number of 100-baud symbols in a PSK/QAM body,
+// including the leading phase-0 reference symbol on each carrier.
+func PSKBodySymbols(t byte) int {
+	info, ok := Lookup(t)
+	if !ok || BitsPerSymbol(info.Mod) == 0 {
+		return 0
+	}
+	per := info.DataLen + 3 + info.RSLen
+	return 1 + per*8/BitsPerSymbol(info.Mod)
 }
 
 // DataCapacity returns the maximum host payload bytes for a data frame.

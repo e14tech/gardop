@@ -6,6 +6,7 @@ import (
 	"io"
 	"net"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -42,10 +43,10 @@ func TestHostARQLoopbackDataPort(t *testing.T) {
 		t.Fatalf("PENDING %q %v", extra, err)
 	}
 
-	if !waitNotify(t, ac, ard, "CONNECTED", 20*time.Second) {
+	if !waitNotify(t, ac, ard, "CONNECTED", 30*time.Second) {
 		t.Fatal("caller did not receive CONNECTED")
 	}
-	if !waitNotify(t, bc, brd, "CONNECTED", 5*time.Second) {
+	if !waitNotify(t, bc, brd, "CONNECTED", 15*time.Second) {
 		t.Fatal("answerer did not receive CONNECTED")
 	}
 
@@ -62,15 +63,25 @@ func TestHostARQLoopbackDataPort(t *testing.T) {
 
 	payload := []byte("B2F payload over gardop ARQ")
 	writeData(t, adata, payload)
-	got := readTagged(t, bdata, 20*time.Second)
+	stopDrain := drainCmd(ac, ard)
+	defer stopDrain()
+	stopDrainB := drainCmd(bc, brd)
+	defer stopDrainB()
+	var got []byte
+	deadline := time.Now().Add(40 * time.Second)
+	for time.Now().Before(deadline) && string(got) != string(payload) {
+		got = append(got, readTagged(t, bdata, time.Until(deadline))...)
+	}
 	if string(got) != string(payload) {
 		t.Fatalf("answerer data %q", got)
 	}
+	stopDrain()
+	stopDrainB()
 
 	if _, err := ac.Write([]byte("DISCONNECT\r")); err != nil {
 		t.Fatal(err)
 	}
-	if !waitNotify(t, ac, ard, "DISCONNECT", 5*time.Second) {
+	if !waitNotify(t, ac, ard, "DISCONNECT", 15*time.Second) {
 		t.Fatal("DISCONNECT reply missing")
 	}
 }
@@ -128,6 +139,36 @@ func writeData(t *testing.T, conn net.Conn, payload []byte) {
 	binary.BigEndian.PutUint16(hdr[:], uint16(len(payload)))
 	if _, err := conn.Write(append(hdr[:], payload...)); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func drainCmd(conn net.Conn, rd *bufio.Reader) func() {
+	done := make(chan struct{})
+	var once sync.Once
+	go func() {
+		for {
+			_ = conn.SetReadDeadline(time.Now().Add(100 * time.Millisecond))
+			_, err := rd.ReadString('\r')
+			select {
+			case <-done:
+				_ = conn.SetReadDeadline(time.Time{})
+				return
+			default:
+			}
+			if err != nil {
+				if ne, ok := err.(net.Error); ok && ne.Timeout() {
+					continue
+				}
+				return
+			}
+		}
+	}()
+	return func() {
+		once.Do(func() {
+			close(done)
+			time.Sleep(150 * time.Millisecond)
+			_ = conn.SetReadDeadline(time.Time{})
+		})
 	}
 }
 

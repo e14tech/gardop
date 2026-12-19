@@ -260,8 +260,13 @@ func sleepCtx(ctx context.Context, d time.Duration) error {
 
 // Frame helpers used by tests and WAV tools.
 func DataFrameType(bw int, quality int, odd bool) byte {
-	e := &Engine{bw: bw, quality: quality, odd: odd}
+	e := &Engine{bw: bw, quality: quality, avgQuality: quality, odd: odd}
 	return e.dataTypeLocked()
+}
+
+// DataModes returns the even-frame gearshift ladder for a session bandwidth.
+func DataModes(bw int) []byte {
+	return append([]byte(nil), dataModesForBW(bw)...)
 }
 
 var _ = frame.SampleRate
