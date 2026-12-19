@@ -138,8 +138,10 @@ func TestControlAndConnectRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 	dec = roundTrip(t, id, nil)
-	call, _ := Unpack6(dec.Payload[0:6])
-	grid, _ := Unpack6(dec.Payload[6:12])
+	call, grid, err := DecodeIDPayload(dec.Payload)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if call != "N0CALL" || grid != "FN31" {
 		t.Fatalf("ID payload %q %q", call, grid)
 	}
@@ -149,8 +151,10 @@ func TestControlAndConnectRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 	dec = roundTrip(t, req, nil)
-	caller, _ := Unpack6(dec.Payload[0:6])
-	target, _ := Unpack6(dec.Payload[6:12])
+	caller, target, err := DecodeStationPair(dec.Payload)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if caller != "N0CALL" || target != "W1AW" {
 		t.Fatalf("ConReq %q %q", caller, target)
 	}

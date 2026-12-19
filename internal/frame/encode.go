@@ -76,7 +76,15 @@ func EncodePingAck(snDB, quality int) Encoded {
 
 // EncodeID packs an IDFrame with callsign and optional gridsquare.
 func EncodeID(call, grid string) (Encoded, error) {
-	return encodeCallPair(0x30, call, grid)
+	pa, err := PackStationID(call)
+	if err != nil {
+		return Encoded{}, err
+	}
+	pb, err := Pack6(grid)
+	if err != nil {
+		return Encoded{}, err
+	}
+	return encodePackedPair(0x30, pa, pb)
 }
 
 // EncodeConReq packs a connect request. frameType must be a ConReq type.
@@ -85,26 +93,30 @@ func EncodeConReq(frameType byte, caller, target string) (Encoded, error) {
 	if !ok || info.Kind != KindConnect || info.DataLen != 12 {
 		return Encoded{}, fmt.Errorf("frame: type 0x%02X is not a ConReq", frameType)
 	}
-	return encodeCallPair(frameType, caller, target)
+	return encodeStationPair(frameType, caller, target)
 }
 
 // EncodePing packs a Ping frame.
 func EncodePing(caller, target string) (Encoded, error) {
-	return encodeCallPair(0x3E, caller, target)
+	return encodeStationPair(0x3E, caller, target)
 }
 
-func encodeCallPair(frameType byte, a, b string) (Encoded, error) {
-	pa, err := Pack6(a)
+func encodeStationPair(frameType byte, caller, target string) (Encoded, error) {
+	pa, err := PackStationID(caller)
 	if err != nil {
 		return Encoded{}, err
 	}
-	pb, err := Pack6(b)
+	pb, err := PackStationID(target)
 	if err != nil {
 		return Encoded{}, err
 	}
+	return encodePackedPair(frameType, pa, pb)
+}
+
+func encodePackedPair(frameType byte, a, b [packed6Size]byte) (Encoded, error) {
 	body := make([]byte, 12)
-	copy(body[0:6], pa[:])
-	copy(body[6:12], pb[:])
+	copy(body[0:6], a[:])
+	copy(body[6:12], b[:])
 	coded, err := fec.EncodeRS(body, 4)
 	if err != nil {
 		return Encoded{}, err
@@ -114,6 +126,38 @@ func encodeCallPair(frameType byte, a, b string) (Encoded, error) {
 	out[1] = frameType ^ 0xFF
 	copy(out[2:], coded)
 	return Encoded{Type: frameType, SessionID: 0xFF, Bytes: out, Payload: body}, nil
+}
+
+// DecodeStationPair unpacks the two 6-byte fields of a ConReq or Ping payload.
+func DecodeStationPair(payload []byte) (caller, target string, err error) {
+	if len(payload) < 12 {
+		return "", "", fmt.Errorf("frame: station pair needs 12 bytes")
+	}
+	caller, err = UnpackStationID(payload[0:6])
+	if err != nil {
+		return "", "", err
+	}
+	target, err = UnpackStationID(payload[6:12])
+	if err != nil {
+		return "", "", err
+	}
+	return caller, target, nil
+}
+
+// DecodeIDPayload unpacks an IDFrame callsign and gridsquare.
+func DecodeIDPayload(payload []byte) (call, grid string, err error) {
+	if len(payload) < 12 {
+		return "", "", fmt.Errorf("frame: ID payload needs 12 bytes")
+	}
+	call, err = UnpackStationID(payload[0:6])
+	if err != nil {
+		return "", "", err
+	}
+	grid, err = Unpack6(payload[6:12])
+	if err != nil {
+		return "", "", err
+	}
+	return call, grid, nil
 }
 
 // EncodeData packs a 4FSK (or catalogued) data frame. v0.1 modulates 4FSK bodies;
