@@ -19,10 +19,11 @@ import (
 
 const (
 	DefaultCommandPort = 8515
-	VersionString      = "gardop_0.1.0"
+	VersionString      = "gardop_0.2.0"
 )
 
-// Modem is the v0.2 hook for live ARQ and audio. A nil modem is valid in v0.1.
+// Modem is the live ARQ and audio hook. A nil modem leaves the host in
+// command-only mode (v0.1 compatibility).
 type Modem interface {
 	Start(ctx context.Context) error
 	Stop() error
@@ -30,6 +31,15 @@ type Modem interface {
 	Ping(target string, repeats int) error
 	ARQCall(target string, repeats int) error
 	Abort() error
+	Disconnect() error
+	Enqueue(data []byte)
+	PendingOut() int
+	SetListen(bool)
+	SetCallsign(call, grid string, aux []string)
+	SetBandwidth(string)
+	SetTimeout(int)
+	SetProtocol(string)
+	State() string
 }
 
 // Config controls the host server.
@@ -46,15 +56,16 @@ type Config struct {
 type Server struct {
 	cfg Config
 
-	mu       sync.Mutex
-	cmdLn    net.Listener
-	dataLn   net.Listener
-	clients  map[net.Conn]struct{}
-	cmdConns map[net.Conn]struct{}
-	closed   bool
-	wg       sync.WaitGroup
-	cancel   context.CancelFunc
-	ctx      context.Context
+	mu        sync.Mutex
+	cmdLn     net.Listener
+	dataLn    net.Listener
+	clients   map[net.Conn]struct{}
+	cmdConns  map[net.Conn]struct{}
+	dataConns map[net.Conn]struct{}
+	closed    bool
+	wg        sync.WaitGroup
+	cancel    context.CancelFunc
+	ctx       context.Context
 
 	state       string
 	protocol    string
@@ -86,6 +97,7 @@ func New(cfg Config) *Server {
 		cfg:        cfg,
 		clients:    make(map[net.Conn]struct{}),
 		cmdConns:   make(map[net.Conn]struct{}),
+		dataConns:  make(map[net.Conn]struct{}),
 		state:      "DISC",
 		protocol:   "ARQ",
 		mycall:     strings.ToUpper(cfg.Callsign),
@@ -100,6 +112,13 @@ func New(cfg Config) *Server {
 		codec:      true,
 	}
 	return s
+}
+
+// SetModem attaches a live modem after New and before ListenAndServe.
+func (s *Server) SetModem(m Modem) {
+	s.mu.Lock()
+	s.cfg.Modem = m
+	s.mu.Unlock()
 }
 
 // CommandAddr returns the bound command listen address.
@@ -161,6 +180,14 @@ func (s *Server) ListenAndServe() error {
 	s.wg.Add(2)
 	go s.acceptLoop(cmdLn, s.serveCommand)
 	go s.acceptLoop(dataLn, s.serveData)
+	if s.cfg.Modem != nil {
+		if err := s.cfg.Modem.Start(ctx); err != nil {
+			cancel()
+			_ = cmdLn.Close()
+			_ = dataLn.Close()
+			return err
+		}
+	}
 	return nil
 }
 
@@ -271,6 +298,14 @@ func (s *Server) serveCommand(conn net.Conn) {
 }
 
 func (s *Server) serveData(conn net.Conn) {
+	s.mu.Lock()
+	s.dataConns[conn] = struct{}{}
+	s.mu.Unlock()
+	defer func() {
+		s.mu.Lock()
+		delete(s.dataConns, conn)
+		s.mu.Unlock()
+	}()
 	for {
 		var hdr [2]byte
 		if _, err := io.ReadFull(conn, hdr[:]); err != nil {
@@ -296,7 +331,15 @@ func (s *Server) serveData(conn net.Conn) {
 		s.mu.Lock()
 		s.buffer = append(s.buffer, payload...)
 		nbuf := len(s.buffer)
+		modem := s.cfg.Modem
 		s.mu.Unlock()
+		if modem != nil {
+			modem.Enqueue(payload)
+			nbuf = modem.PendingOut()
+			s.mu.Lock()
+			s.buffer = s.buffer[:0]
+			s.mu.Unlock()
+		}
 		s.broadcast(fmt.Sprintf("BUFFER %d", nbuf))
 	}
 }
@@ -317,12 +360,15 @@ func (s *Server) handleCommand(line string) ([]string, bool) {
 	case "VERSION":
 		return []string{"VERSION " + VersionString}, false
 	case "MYCALL":
-		return s.getSetString("MYCALL", arg, &s.mycall, true), false
+		replies := s.getSetString("MYCALL", arg, &s.mycall, true)
+		s.syncModemIdentity()
+		return replies, false
 	case "MYAUX":
 		s.mu.Lock()
-		defer s.mu.Unlock()
 		if arg == "" {
-			return []string{"MYAUX " + strings.Join(s.myaux, ",")}, false
+			reply := "MYAUX " + strings.Join(s.myaux, ",")
+			s.mu.Unlock()
+			return []string{reply}, false
 		}
 		parts := strings.Split(arg, ",")
 		s.myaux = s.myaux[:0]
@@ -332,17 +378,50 @@ func (s *Server) handleCommand(line string) ([]string, bool) {
 				s.myaux = append(s.myaux, p)
 			}
 		}
-		return []string{"MYAUX now " + strings.Join(s.myaux, ",")}, false
+		reply := "MYAUX now " + strings.Join(s.myaux, ",")
+		s.mu.Unlock()
+		s.syncModemIdentity()
+		return []string{reply}, false
 	case "GRIDSQUARE":
-		return s.getSetString("GRIDSQUARE", arg, &s.grid, true), false
+		replies := s.getSetString("GRIDSQUARE", arg, &s.grid, true)
+		s.syncModemIdentity()
+		return replies, false
 	case "ARQBW":
-		return s.handleARQBW(arg), false
+		replies := s.handleARQBW(arg)
+		s.mu.Lock()
+		bw := s.arqbw
+		s.mu.Unlock()
+		if s.cfg.Modem != nil && arg != "" {
+			s.cfg.Modem.SetBandwidth(bw)
+		}
+		return replies, false
 	case "ARQTIMEOUT":
-		return s.handleARQTimeout(arg), false
+		replies := s.handleARQTimeout(arg)
+		s.mu.Lock()
+		to := s.arqtimeout
+		s.mu.Unlock()
+		if s.cfg.Modem != nil && arg != "" {
+			s.cfg.Modem.SetTimeout(to)
+		}
+		return replies, false
 	case "PROTOCOLMODE":
-		return s.handleProtocol(arg), false
+		replies := s.handleProtocol(arg)
+		s.mu.Lock()
+		proto := s.protocol
+		s.mu.Unlock()
+		if s.cfg.Modem != nil && arg != "" {
+			s.cfg.Modem.SetProtocol(proto)
+		}
+		return replies, false
 	case "LISTEN":
-		return s.handleBool("LISTEN", arg, &s.listen), false
+		replies := s.handleBool("LISTEN", arg, &s.listen)
+		s.mu.Lock()
+		listen := s.listen
+		s.mu.Unlock()
+		if s.cfg.Modem != nil && arg != "" {
+			s.cfg.Modem.SetListen(listen)
+		}
+		return replies, false
 	case "ARQCALL":
 		return s.handleARQCall(arg), false
 	case "PING":
@@ -373,12 +452,20 @@ func (s *Server) handleCommand(line string) ([]string, bool) {
 	case "STATE":
 		s.mu.Lock()
 		st := s.state
+		modem := s.cfg.Modem
 		s.mu.Unlock()
+		if modem != nil {
+			st = modem.State()
+		}
 		return []string{"STATE " + st}, false
 	case "BUFFER":
 		s.mu.Lock()
 		n := len(s.buffer)
+		modem := s.cfg.Modem
 		s.mu.Unlock()
+		if modem != nil {
+			n = modem.PendingOut()
+		}
 		return []string{fmt.Sprintf("BUFFER %d", n)}, false
 	case "CWID":
 		return s.handleCWID(arg), false
@@ -399,6 +486,10 @@ func (s *Server) handleCommand(line string) ([]string, bool) {
 		s.mu.Unlock()
 		if st == "DISC" || st == "OFFLINE" {
 			return []string{"DISCONNECT IGNORED"}, false
+		}
+		if s.cfg.Modem != nil {
+			_ = s.cfg.Modem.Disconnect()
+			return []string{"DISCONNECT NOW TRUE"}, false
 		}
 		s.setState("DISC")
 		return []string{"DISCONNECT NOW TRUE", "NEWSTATE DISC", "DISCONNECTED"}, false
@@ -613,7 +704,44 @@ func (s *Server) broadcast(msg string) {
 }
 
 // Notify sends an asynchronous host message to every connected command client.
-func (s *Server) Notify(msg string) { s.broadcast(msg) }
+func (s *Server) Notify(msg string) {
+	if strings.HasPrefix(msg, "NEWSTATE ") {
+		s.setState(strings.TrimPrefix(msg, "NEWSTATE "))
+	}
+	s.broadcast(msg)
+}
+
+// Deliver writes a tagged payload to every connected data client.
+func (s *Server) Deliver(tag string, payload []byte) {
+	if tag == "" {
+		tag = "ARQ"
+	}
+	body := append([]byte(tag), payload...)
+	var hdr [2]byte
+	binary.BigEndian.PutUint16(hdr[:], uint16(len(body)))
+	frame := append(hdr[:], body...)
+	s.mu.Lock()
+	conns := make([]net.Conn, 0, len(s.dataConns))
+	for c := range s.dataConns {
+		conns = append(conns, c)
+	}
+	s.mu.Unlock()
+	for _, c := range conns {
+		_ = c.SetWriteDeadline(time.Now().Add(2 * time.Second))
+		_, _ = c.Write(frame)
+	}
+}
+
+func (s *Server) syncModemIdentity() {
+	if s.cfg.Modem == nil {
+		return
+	}
+	s.mu.Lock()
+	call, grid := s.mycall, s.grid
+	aux := append([]string(nil), s.myaux...)
+	s.mu.Unlock()
+	s.cfg.Modem.SetCallsign(call, grid, aux)
+}
 
 // SetPTT updates the rig and notifies the host.
 func (s *Server) SetPTT(on bool) error {
