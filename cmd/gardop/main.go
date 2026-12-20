@@ -3,6 +3,7 @@ package main
 import (
 	"flag"
 	"fmt"
+	"io"
 	"os"
 	"os/signal"
 	"strings"
@@ -14,9 +15,10 @@ import (
 	"github.com/e14tech/gardop/internal/frame"
 	"github.com/e14tech/gardop/internal/host"
 	"github.com/e14tech/gardop/internal/rig"
+	"github.com/e14tech/gardop/internal/status"
 )
 
-const version = "0.3.0"
+const version = "0.4.0"
 
 func main() {
 	port := flag.Int("port", host.DefaultCommandPort, "TCP command port (data port is port+1)")
@@ -34,6 +36,9 @@ func main() {
 	frameType := flag.String("frame", "4FSK.200.50S", "frame type name or hex for -encode-wav")
 	payload := flag.String("payload", "gardop", "payload text for -encode-wav data frames")
 	showVersion := flag.Bool("version", false, "print version and exit")
+	statusJSON := flag.Bool("status-json", false, "emit NDJSON telemetry on stdout (logs stay on stderr)")
+	statusAddr := flag.String("status-addr", "", "optional TCP address for NDJSON monitor clients (e.g. 127.0.0.1:8517)")
+	fftHz := flag.Float64("fft-hz", status.DefaultFFTHz, "waterfall FFT emission rate in Hz (0 disables FFT lines)")
 	flag.Parse()
 
 	if *showVersion {
@@ -97,13 +102,38 @@ func main() {
 		Host:    srv,
 		TXDelay: time.Duration(*txDelayMs) * time.Millisecond,
 	})
+
+	var mon *status.Monitor
+	if *statusJSON || *statusAddr != "" {
+		var stdout io.Writer
+		if *statusJSON {
+			stdout = os.Stdout
+		}
+		hub, err := status.Listen(stdout, *statusAddr)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "status: %v\n", err)
+			os.Exit(1)
+		}
+		defer hub.Close()
+		mon = status.NewMonitor(hub, modem, *fftHz)
+		mon.Start()
+		defer mon.Stop()
+		modem.SetTelemetry(mon)
+		if *statusAddr != "" {
+			fmt.Fprintf(os.Stderr, "gardop status NDJSON tcp %s\n", hub.Addr())
+		}
+	}
 	srv.SetModem(modem)
 
 	if err := srv.ListenAndServe(); err != nil {
 		fmt.Fprintf(os.Stderr, "listen: %v\n", err)
 		os.Exit(1)
 	}
-	fmt.Printf("gardop %s listening command %s data %s\n", version, srv.CommandAddr(), srv.DataAddr())
+	logOut := os.Stdout
+	if *statusJSON {
+		logOut = os.Stderr
+	}
+	fmt.Fprintf(logOut, "gardop %s listening command %s data %s\n", version, srv.CommandAddr(), srv.DataAddr())
 
 	ch := make(chan os.Signal, 1)
 	signal.Notify(ch, os.Interrupt, syscall.SIGTERM)

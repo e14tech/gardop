@@ -1,6 +1,6 @@
 # gardop
 
-**gardop** is a Go implementation of the Amateur Radio Digital Open Protocol (ARDOP). v0.3 adds the ARDOP 1.x / `ardopcf` multi-carrier 4PSK, 8PSK, and 16QAM data modes and an adaptive ARQ gearshift on top of the v0.2 live-audio 4FSK TNC.
+**gardop** is a Go implementation of the Amateur Radio Digital Open Protocol (ARDOP). v0.4 adds optional NDJSON live connection telemetry and a 1024-point FFT waterfall stream so HamMail (and any other GUI) can show a Winlink-style TNC status and waterfall monitor. gardop itself stays fully headless, with no GUI dependencies. v0.3 added the ARDOP 1.x / `ardopcf` multi-carrier 4PSK, 8PSK, and 16QAM data modes and an adaptive ARQ gearshift on top of the v0.2 live-audio 4FSK TNC.
 
 The default build uses `github.com/gen2brain/malgo` (miniaudio) for native CoreAudio, ALSA/PipeWire, OSS, and WASAPI I/O. Pure-Go cross-builds still work with `CGO_ENABLED=0`; those binaries use the headless `nosound` backend.
 
@@ -92,11 +92,52 @@ Useful flags:
 | `--call` / `--grid` | Station ID used by the host interface |
 | `--encode-wav file.wav` | Write a 12 kHz ARDOP frame |
 | `--decode-wav file.wav` | Demodulate a WAV and print the frame |
-| `--version` | Print `gardop 0.3.0` |
+| `--status-json` | Emit NDJSON telemetry on stdout (default off). Human-readable logs stay on stderr |
+| `--status-addr` | Optional TCP listen address for NDJSON monitors, e.g. `127.0.0.1:8517` |
+| `--fft-hz 12` | Waterfall FFT emission rate in Hz when telemetry is enabled (`0` disables FFT lines) |
+| `--version` | Print `gardop 0.4.0` |
 
 `--rig none` is a no-op controller for VOX or offline use. After transmit, gardop drains the playback buffer before dropping PTT and blanks receive for about 75 ms so rig AGC recovery does not false-trigger leader detection. malgo period buffers stay in the 20–40 ms range so audio plus CAT latency fits ARDOP ACK turnaround.
 
 Headless hosts and CI can run with `--audio nosound`.
+
+## Live telemetry (NDJSON)
+
+Telemetry is off unless `--status-json` or `--status-addr` is set. When `--status-json` is enabled, stdout is pure newline-delimited JSON and the usual listen/startup lines go to stderr. `--status-addr` serves the same lines to any number of TCP monitors. Each client has its own queue; a slow reader drops lines and never stalls capture, playback, or DSP.
+
+HamMail or another GUI can launch:
+
+```bash
+./gardop --port 8515 --call N0CALL --grid FN31 --rig none --status-addr 127.0.0.1:8517 --fft-hz 12
+```
+
+or read stdout:
+
+```bash
+./gardop --audio nosound --status-json --fft-hz 12
+```
+
+Each event is one JSON object followed by `\n`:
+
+**status** — emitted on every state / PTT / busy / mode / remote / SNR / quality change, and at least every 250 ms while running. `rx_level` is the receive RMS/peak normalized to 0.0–1.0.
+
+```json
+{"type":"status","state":"DISC","ptt":false,"busy":false,"mycall":"KE0CPH","remote":"","mode":"","snr_db":0.0,"quality":0,"rx_level":0.0,"tx_bps":0,"rx_bps":0,"ts":1766210000000}
+```
+
+**frame** — emitted when a frame is transmitted (`dir` `tx`) or decoded (`dir` `rx`):
+
+```json
+{"type":"frame","dir":"rx","frame":"ConReq500M","detail":"KE0CPH -> W1AW","ts":1766210000123}
+```
+
+**fft** — 1024-point Hann-windowed FFT of incoming 12 kHz RX audio, emitted at `--fft-hz`. Bin spacing is 11.71875 Hz. Bins whose centre frequency lies in 300–2800 Hz are reported (~213 bins) as dBFS rounded to 1 decimal and clamped to `[-100, 0]`. A 1500 Hz tone peaks at FFT bin 128.
+
+```json
+{"type":"fft","min_hz":300,"max_hz":2800,"bins":[-72.4,-68.1],"ts":1766210000200}
+```
+
+`ts` is Unix time in milliseconds. The standard ARDOP TCP control/data protocol on `:8515` / `:8516` is unchanged.
 
 ## HamMail / Pat
 
@@ -132,7 +173,7 @@ Commands are CR-terminated ASCII on the command port. Replies follow `ardopcf` c
 
 The data port uses big-endian length-prefixed frames. Host-to-TNC frames are `uint16 length` plus payload. TNC-to-host frames add a 3-byte tag (`ARQ`, `FEC`, `ERR`, `IDF`).
 
-v0.3 answers the command set expected by `wl2k-go` and Pat (`INITIALIZE`, `VERSION`, `MYCALL`, `MYAUX`, `GRIDSQUARE`, `ARQBW`, `ARQTIMEOUT`, `PROTOCOLMODE`, `LISTEN`, `ARQCALL`, `PING`, `SENDID`, `ABORT`, `DISCONNECT`, `CLOSE`, `STATE`, `BUFFER`, `CWID`, `DRIVELEVEL`, `SQUELCH`, `BUSYDET`, `DEBUGLOG`, `CODEC`) and drives live ARQ through `host.Modem`.
+v0.4 answers the command set expected by `wl2k-go` and Pat (`INITIALIZE`, `VERSION`, `MYCALL`, `MYAUX`, `GRIDSQUARE`, `ARQBW`, `ARQTIMEOUT`, `PROTOCOLMODE`, `LISTEN`, `ARQCALL`, `PING`, `SENDID`, `ABORT`, `DISCONNECT`, `CLOSE`, `STATE`, `BUFFER`, `CWID`, `DRIVELEVEL`, `SQUELCH`, `BUSYDET`, `DEBUGLOG`, `CODEC`) and drives live ARQ through `host.Modem`.
 
 v0.2.1 `ardopcf` interop is unchanged: callsign/SSID packing, leader/sync, 4FSK frame types, ConReq/ConAck/ConRej handling, TCP `:8515`/`:8516`, malgo audio, and the `CGO_ENABLED=0` fallback.
 
@@ -144,6 +185,7 @@ v0.2.1 `ardopcf` interop is unchanged: callsign/SSID packing, leader/sync, 4FSK 
 - `internal/arq` — ARQ state machine, PSK/QAM gearshift, and host modem
 - `internal/host` — TCP `:8515` / `:8516` host server
 - `internal/rig` — `Controller` plus `rigctld`, `flrig`/XML-RPC, and `Noop`
+- `internal/status` — optional NDJSON telemetry hub, 1024-point FFT waterfall, and TCP monitor broadcaster
 - `cmd/gardop` — CLI
 
 ## License

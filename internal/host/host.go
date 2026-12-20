@@ -19,7 +19,7 @@ import (
 
 const (
 	DefaultCommandPort = 8515
-	VersionString      = "gardop_0.3.0"
+	VersionString      = "gardop_0.4.0"
 )
 
 // Modem is the live ARQ and audio hook. A nil modem leaves the host in

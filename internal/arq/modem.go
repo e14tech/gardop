@@ -9,6 +9,7 @@ import (
 	"github.com/e14tech/gardop/internal/audio"
 	"github.com/e14tech/gardop/internal/frame"
 	"github.com/e14tech/gardop/internal/rig"
+	"github.com/e14tech/gardop/internal/status"
 )
 
 // HostSink is the host-protocol callback used by Modem.
@@ -19,13 +20,14 @@ type HostSink interface {
 
 // ModemConfig wires audio, PTT, and ARQ timing.
 type ModemConfig struct {
-	Engine   Config
-	Audio    audio.Stream
-	Rig      rig.Controller
-	Host     HostSink
-	TXDelay  time.Duration
-	AGCBlank time.Duration
-	PeriodMs int
+	Engine    Config
+	Audio     audio.Stream
+	Rig       rig.Controller
+	Host      HostSink
+	TXDelay   time.Duration
+	AGCBlank  time.Duration
+	PeriodMs  int
+	Telemetry *status.Monitor
 }
 
 // Modem implements live ARQ over an audio stream and optional rig PTT.
@@ -76,10 +78,36 @@ func (m *Modem) Start(ctx context.Context) error {
 	m.running = true
 	m.mu.Unlock()
 
+	m.engine.SetFrameHook(m.onFrame)
 	m.wg.Add(2)
 	go m.rxLoop(runCtx)
 	go m.txLoop(runCtx)
 	return nil
+}
+
+// TelemetrySnapshot implements status.Source.
+func (m *Modem) TelemetrySnapshot() status.Snapshot {
+	info := m.engine.TelemetryInfo()
+	return status.Snapshot{
+		State:   info.State,
+		MyCall:  info.Callsign,
+		Remote:  info.Remote,
+		Mode:    info.Mode,
+		Quality: info.Quality,
+	}
+}
+
+func (m *Modem) onFrame(dir string, typ byte, payload []byte, quality int) {
+	if m.cfg.Telemetry == nil {
+		return
+	}
+	name := frame.Name(typ)
+	detail := status.FrameDetail(name, payload, quality)
+	n := 0
+	if frame.IsData(typ) {
+		n = len(payload)
+	}
+	m.cfg.Telemetry.Frame(dir, name, detail, n)
 }
 
 func (m *Modem) Stop() error {
@@ -141,6 +169,11 @@ func (m *Modem) SetProtocol(mode string) { m.engine.SetProtocol(mode) }
 
 func (m *Modem) State() string { return m.engine.State() }
 
+// SetTelemetry attaches an optional NDJSON monitor.
+func (m *Modem) SetTelemetry(mon *status.Monitor) {
+	m.cfg.Telemetry = mon
+}
+
 func (m *Modem) rxLoop(ctx context.Context) {
 	defer m.wg.Done()
 	period := audio.ClampPeriodMs(m.cfg.PeriodMs)
@@ -155,6 +188,9 @@ func (m *Modem) rxLoop(ctx context.Context) {
 		if err != nil {
 			return
 		}
+		if m.cfg.Telemetry != nil {
+			m.cfg.Telemetry.FeedRX(buf[:n])
+		}
 		m.mu.Lock()
 		blank := time.Now().Before(m.blankUntil)
 		m.mu.Unlock()
@@ -163,6 +199,9 @@ func (m *Modem) rxLoop(ctx context.Context) {
 		}
 		m.engine.FeedPCM(buf[:n])
 		m.flushHost()
+		if m.cfg.Telemetry != nil {
+			m.cfg.Telemetry.NotifyChange()
+		}
 	}
 }
 
@@ -179,12 +218,18 @@ func (m *Modem) txLoop(ctx context.Context) {
 			pcm := m.engine.TakeTX()
 			if len(pcm) == 0 {
 				m.flushHost()
+				if m.cfg.Telemetry != nil {
+					m.cfg.Telemetry.NotifyChange()
+				}
 				continue
 			}
 			if err := m.transmit(ctx, pcm); err != nil {
 				m.notify("FAULT audio transmit: " + err.Error())
 			}
 			m.flushHost()
+			if m.cfg.Telemetry != nil {
+				m.cfg.Telemetry.NotifyChange()
+			}
 		}
 	}
 }
@@ -193,28 +238,49 @@ func (m *Modem) transmit(ctx context.Context, pcm []int16) error {
 	if m.cfg.Host != nil {
 		m.cfg.Host.Notify("PTT TRUE")
 	}
+	if m.cfg.Telemetry != nil {
+		m.cfg.Telemetry.SetPTT(true)
+	}
 	if err := m.cfg.Rig.SetPTT(ctx, true); err != nil {
+		if m.cfg.Telemetry != nil {
+			m.cfg.Telemetry.SetPTT(false)
+		}
 		return err
 	}
 	// Lead-in after PTT so the rig is keyed before the two-tone leader.
 	if err := sleepCtx(ctx, m.cfg.TXDelay); err != nil {
 		_ = m.cfg.Rig.SetPTT(context.Background(), false)
+		if m.cfg.Telemetry != nil {
+			m.cfg.Telemetry.SetPTT(false)
+		}
 		return err
 	}
 	if _, err := m.cfg.Audio.Write(pcm); err != nil {
 		_ = m.cfg.Rig.SetPTT(context.Background(), false)
+		if m.cfg.Telemetry != nil {
+			m.cfg.Telemetry.SetPTT(false)
+		}
 		return err
 	}
 	// Drain the playback buffer completely so RS parity/CRC is not clipped.
 	if err := m.cfg.Audio.Drain(); err != nil {
 		_ = m.cfg.Rig.SetPTT(context.Background(), false)
+		if m.cfg.Telemetry != nil {
+			m.cfg.Telemetry.SetPTT(false)
+		}
 		return err
 	}
 	if err := m.cfg.Rig.SetPTT(ctx, false); err != nil {
+		if m.cfg.Telemetry != nil {
+			m.cfg.Telemetry.SetPTT(false)
+		}
 		return err
 	}
 	if m.cfg.Host != nil {
 		m.cfg.Host.Notify("PTT FALSE")
+	}
+	if m.cfg.Telemetry != nil {
+		m.cfg.Telemetry.SetPTT(false)
 	}
 	m.mu.Lock()
 	m.blankUntil = time.Now().Add(m.cfg.AGCBlank)

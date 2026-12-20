@@ -87,6 +87,17 @@ type Engine struct {
 
 	decoder *frame.StreamDecoder
 	decMu   sync.Mutex
+
+	frameHook func(dir string, typ byte, payload []byte, quality int)
+}
+
+// TelemetryInfo is a lock-safe snapshot of protocol fields used by NDJSON status.
+type TelemetryInfo struct {
+	State    string
+	Callsign string
+	Remote   string
+	Mode     string
+	Quality  int
 }
 
 // New returns an engine in DISC.
@@ -141,6 +152,41 @@ func (e *Engine) State() string {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	return e.state
+}
+
+// SetFrameHook registers a callback for transmitted and decoded frames.
+// The hook must not call back into Engine methods that take e.mu.
+func (e *Engine) SetFrameHook(h func(dir string, typ byte, payload []byte, quality int)) {
+	e.mu.Lock()
+	e.frameHook = h
+	e.mu.Unlock()
+}
+
+// TelemetryInfo returns the current protocol snapshot for status monitors.
+func (e *Engine) TelemetryInfo() TelemetryInfo {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	info := TelemetryInfo{
+		State:    e.state,
+		Callsign: e.cfg.Callsign,
+		Remote:   e.remote,
+		Quality:  e.quality,
+	}
+	if e.state == StateDISC && !e.calling && !e.answering && !e.confirming {
+		info.Remote = ""
+		info.Mode = ""
+		return info
+	}
+	modes := dataModesForBW(e.bw)
+	idx := e.modeIdx
+	if idx < 0 {
+		idx = 0
+	}
+	if idx >= len(modes) {
+		idx = len(modes) - 1
+	}
+	info.Mode = frame.Name(modes[idx])
+	return info
 }
 
 // SetListen enables or disables answering ConReq/Ping.
@@ -423,6 +469,7 @@ func (e *Engine) onDecodedLocked(dec frame.Decoded) {
 	if dec.Quality > 0 {
 		e.quality = dec.Quality
 	}
+	e.emitFrameLocked("rx", dec.Type, dec.Payload, dec.Quality)
 	switch info.Kind {
 	case frame.KindID:
 		e.onIDLocked(dec)
@@ -943,10 +990,18 @@ func (e *Engine) queueEncLocked(enc frame.Encoded, await bool) {
 	}
 	e.lastTX = pcm
 	e.lastEnc = enc
+	e.emitFrameLocked("tx", enc.Type, enc.Payload, 0)
 	if await {
 		e.awaiting = true
 		e.deadline = e.now.Add(e.timeoutFor(pcm))
 	}
+}
+
+func (e *Engine) emitFrameLocked(dir string, typ byte, payload []byte, quality int) {
+	if e.frameHook == nil {
+		return
+	}
+	e.frameHook(dir, typ, append([]byte(nil), payload...), quality)
 }
 
 func (e *Engine) timeoutFor(pcm []int16) time.Duration {
