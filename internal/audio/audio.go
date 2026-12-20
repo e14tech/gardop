@@ -4,6 +4,7 @@
 package audio
 
 import (
+	"encoding/json"
 	"fmt"
 	"strconv"
 	"strings"
@@ -21,15 +22,31 @@ const (
 
 // DeviceInfo describes one capture or playback endpoint.
 type DeviceInfo struct {
-	Index    int
-	Name     string
-	Capture  bool
-	Playback bool
+	Index     int
+	Name      string
+	Capture   bool
+	Playback  bool
+	IsDefault bool
+}
+
+// ListedDevice is one capture or playback endpoint in JSON listings.
+// Index is 0-based within that direction so it can be passed to
+// --rx-device or --tx-device.
+type ListedDevice struct {
+	Index     int    `json:"index"`
+	Name      string `json:"name"`
+	IsDefault bool   `json:"is_default"`
+}
+
+// DeviceListing is the structured audio-device list used by --list-audio-json.
+type DeviceListing struct {
+	Capture  []ListedDevice `json:"capture"`
+	Playback []ListedDevice `json:"playback"`
 }
 
 // StreamConfig selects devices and buffer periods for Open.
 type StreamConfig struct {
-	RXDevice string // index or substring; empty = default
+	RXDevice string // default, index, or device name; empty = default
 	TXDevice string
 	PeriodMs int
 	Backend  string // auto, malgo, nosound, memory, wav
@@ -68,38 +85,122 @@ func ClampPeriodMs(ms int) int {
 	return ms
 }
 
-// MatchDevice selects a device by decimal index or case-insensitive substring.
+// UseDefaultDevice reports whether sel requests the OS default endpoint.
+// Empty strings and "default" (any case) select the default device.
+func UseDefaultDevice(sel string) bool {
+	s := strings.TrimSpace(sel)
+	return s == "" || strings.EqualFold(s, "default")
+}
+
+// MatchDevice selects a capture or playback device.
+//
+// Selectors:
+//   - "" or "default" (case-insensitive): the device marked default, or the
+//     first device of that direction if none is marked
+//   - a non-negative integer string: DeviceInfo.Index, then the position in
+//     the filtered direction list (backward compatible)
+//   - any other string: case-insensitive exact name, then unique
+//     case-insensitive substring
+//
+// Missing devices and ambiguous names return an error that lists the
+// available devices of that direction.
 func MatchDevice(devices []DeviceInfo, sel string, capture bool) (DeviceInfo, error) {
+	filtered := filterDevices(devices, capture)
+	sel = strings.TrimSpace(sel)
+	if UseDefaultDevice(sel) {
+		if len(filtered) == 0 {
+			return DeviceInfo{}, fmt.Errorf("audio: no %s devices", role(capture))
+		}
+		for _, d := range filtered {
+			if d.IsDefault {
+				return d, nil
+			}
+		}
+		return filtered[0], nil
+	}
+	if idx, ok := parseDeviceIndex(sel); ok {
+		for _, d := range filtered {
+			if d.Index == idx {
+				return d, nil
+			}
+		}
+		if idx < len(filtered) {
+			return filtered[idx], nil
+		}
+		return DeviceInfo{}, fmt.Errorf("audio: no %s device index %d; available %s devices: %s",
+			role(capture), idx, role(capture), formatDeviceChoices(filtered))
+	}
+
+	var exact []DeviceInfo
+	for _, d := range filtered {
+		if strings.EqualFold(d.Name, sel) {
+			exact = append(exact, d)
+		}
+	}
+	if len(exact) == 1 {
+		return exact[0], nil
+	}
+	if len(exact) > 1 {
+		return DeviceInfo{}, ambiguousDeviceError(capture, sel, exact)
+	}
+
+	want := strings.ToLower(sel)
+	var sub []DeviceInfo
+	for _, d := range filtered {
+		if strings.Contains(strings.ToLower(d.Name), want) {
+			sub = append(sub, d)
+		}
+	}
+	if len(sub) == 1 {
+		return sub[0], nil
+	}
+	if len(sub) > 1 {
+		return DeviceInfo{}, ambiguousDeviceError(capture, sel, sub)
+	}
+	return DeviceInfo{}, fmt.Errorf("audio: no %s device matching %q; available %s devices: %s",
+		role(capture), sel, role(capture), formatDeviceChoices(filtered))
+}
+
+func parseDeviceIndex(sel string) (int, bool) {
+	if sel == "" {
+		return 0, false
+	}
+	for _, r := range sel {
+		if r < '0' || r > '9' {
+			return 0, false
+		}
+	}
+	idx, err := strconv.Atoi(sel)
+	if err != nil {
+		return 0, false
+	}
+	return idx, true
+}
+
+func filterDevices(devices []DeviceInfo, capture bool) []DeviceInfo {
 	var filtered []DeviceInfo
 	for _, d := range devices {
 		if capture && d.Capture || !capture && d.Playback {
 			filtered = append(filtered, d)
 		}
 	}
-	if sel == "" {
-		if len(filtered) == 0 {
-			return DeviceInfo{}, fmt.Errorf("audio: no %s devices", role(capture))
-		}
-		return filtered[0], nil
+	return filtered
+}
+
+func formatDeviceChoices(devices []DeviceInfo) string {
+	if len(devices) == 0 {
+		return "none"
 	}
-	if idx, err := strconv.Atoi(strings.TrimSpace(sel)); err == nil {
-		for _, d := range filtered {
-			if d.Index == idx {
-				return d, nil
-			}
-		}
-		if idx >= 0 && idx < len(filtered) {
-			return filtered[idx], nil
-		}
-		return DeviceInfo{}, fmt.Errorf("audio: no %s device index %d", role(capture), idx)
+	parts := make([]string, len(devices))
+	for i, d := range devices {
+		parts[i] = fmt.Sprintf("[%d] %s", d.Index, d.Name)
 	}
-	want := strings.ToLower(strings.TrimSpace(sel))
-	for _, d := range filtered {
-		if strings.Contains(strings.ToLower(d.Name), want) {
-			return d, nil
-		}
-	}
-	return DeviceInfo{}, fmt.Errorf("audio: no %s device matching %q", role(capture), sel)
+	return strings.Join(parts, ", ")
+}
+
+func ambiguousDeviceError(capture bool, sel string, matches []DeviceInfo) error {
+	return fmt.Errorf("audio: %s device name %q is ambiguous; matching devices: %s",
+		role(capture), sel, formatDeviceChoices(matches))
 }
 
 func role(capture bool) string {
@@ -107,6 +208,37 @@ func role(capture bool) string {
 		return "capture"
 	}
 	return "playback"
+}
+
+// ListingFromDevices splits a List() result into capture and playback arrays
+// with 0-based indices for each direction.
+func ListingFromDevices(devices []DeviceInfo) DeviceListing {
+	out := DeviceListing{
+		Capture:  []ListedDevice{},
+		Playback: []ListedDevice{},
+	}
+	for _, d := range devices {
+		if d.Capture {
+			out.Capture = append(out.Capture, ListedDevice{
+				Index:     len(out.Capture),
+				Name:      d.Name,
+				IsDefault: d.IsDefault,
+			})
+		}
+		if d.Playback {
+			out.Playback = append(out.Playback, ListedDevice{
+				Index:     len(out.Playback),
+				Name:      d.Name,
+				IsDefault: d.IsDefault,
+			})
+		}
+	}
+	return out
+}
+
+// MarshalDeviceListing encodes a List() result as JSON for GUI frontends.
+func MarshalDeviceListing(devices []DeviceInfo) ([]byte, error) {
+	return json.MarshalIndent(ListingFromDevices(devices), "", "  ")
 }
 
 // Available reports whether the live malgo backend was compiled in.

@@ -71,20 +71,32 @@ Live audio needs CGO and a C compiler. On Linux, install ALSA development header
 
 Point Pat or another ARDOP host at `localhost:8515`. The data socket is always the command port plus one (`8516` by default).
 
-List sound cards, then pin capture and playback by index or name substring:
+List sound cards, then pin capture and playback by index or stable device name:
 
 ```bash
 ./gardop --list-audio
-./gardop --rx-device USB --tx-device USB --rig rigctld --rig-addr 127.0.0.1:4532
+./gardop --list-audio-json
+./gardop --rx-device "USB Audio CODEC" --tx-device "USB Audio CODEC" --rig rigctld --rig-addr 127.0.0.1:4532
 ```
+
+`--rx-device` and `--tx-device` accept:
+
+- `""` or `default` (any case) — the OS default device
+- a non-negative integer (`0`, `2`, …) — the current enumeration index
+- a device name — case-insensitive exact match first, then a unique case-insensitive substring (`PCM2901`, `USB Audio CODEC`)
+
+Name matching stays valid when USB devices reorder and indices change. If no device matches, or a substring matches more than one device, gardop exits with an error that lists the available capture or playback devices. Prefer a full name (or a unique substring) over an index for unattended HamMail / Pat setups.
+
+`--list-audio` keeps the existing human-readable listing. `--list-audio-json` prints capture and playback arrays with `index`, `name`, and `is_default` so a GUI can fill dropdowns without parsing text. JSON indices are 0-based within each direction and can be passed back to `--rx-device` / `--tx-device`.
 
 Useful flags:
 
 | Flag | Meaning |
 | --- | --- |
 | `--port 8515` | Command TCP port |
-| `--rx-device` / `--tx-device` | Capture/playback device index or substring |
+| `--rx-device` / `--tx-device` | Capture/playback device: `default`, index, or name |
 | `--list-audio` | Print capture and playback devices |
+| `--list-audio-json` | Print capture and playback devices as JSON (`index`, `name`, `is_default`) |
 | `--audio auto\|malgo\|nosound\|wav` | Audio backend (`auto` uses malgo when CGO is enabled) |
 | `--rig none\|rigctld\|flrig\|xmlrpc` | Radio control backend (`xmlrpc` is an alias for `flrig`) |
 | `--rig-addr` | `rigctld` (`127.0.0.1:4532`) or `flrig` (`127.0.0.1:12345`) |
@@ -141,7 +153,7 @@ Each event is one JSON object followed by `\n`:
 
 ## HamMail / Pat
 
-1. Start `gardop` with your callsign, grid, audio devices, and PTT method.
+1. Start `gardop` with your callsign, grid, audio devices, and PTT method. Use `--list-audio-json` to populate device dropdowns, then pass the chosen device **name** (preferred) or index to `--rx-device` / `--tx-device`.
 2. In Pat, set the ARDOP TNC to `localhost:8515`.
 3. Connect as usual. Pat issues `INITIALIZE`, `MYCALL`, `ARQBW`, `ARQCALL`, then exchanges B2F payloads on `:8516` and finishes with `DISCONNECT`.
 

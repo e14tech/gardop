@@ -45,11 +45,11 @@ func (d *MalgoDevice) List() ([]DeviceInfo, error) {
 	}
 	var out []DeviceInfo
 	for i, info := range caps {
-		out = append(out, DeviceInfo{Index: i, Name: info.Name(), Capture: true})
+		out = append(out, DeviceInfo{Index: i, Name: info.Name(), Capture: true, IsDefault: info.IsDefault != 0})
 	}
 	base := len(out)
 	for i, info := range plays {
-		out = append(out, DeviceInfo{Index: base + i, Name: info.Name(), Playback: true})
+		out = append(out, DeviceInfo{Index: base + i, Name: info.Name(), Playback: true, IsDefault: info.IsDefault != 0})
 	}
 	return out, nil
 }
@@ -69,11 +69,11 @@ func (d *MalgoDevice) Open(cfg StreamConfig) (Stream, error) {
 	}
 	capInfos := make([]DeviceInfo, len(caps))
 	for i, info := range caps {
-		capInfos[i] = DeviceInfo{Index: i, Name: info.Name(), Capture: true}
+		capInfos[i] = DeviceInfo{Index: i, Name: info.Name(), Capture: true, IsDefault: info.IsDefault != 0}
 	}
 	playInfos := make([]DeviceInfo, len(plays))
 	for i, info := range plays {
-		playInfos[i] = DeviceInfo{Index: i, Name: info.Name(), Playback: true}
+		playInfos[i] = DeviceInfo{Index: i, Name: info.Name(), Playback: true, IsDefault: info.IsDefault != 0}
 	}
 
 	s := &malgoStream{
@@ -89,7 +89,7 @@ func (d *MalgoDevice) Open(cfg StreamConfig) (Stream, error) {
 	capCfg.SampleRate = SampleRate
 	capCfg.PeriodSizeInMilliseconds = uint32(period)
 	capCfg.Periods = 2
-	if cfg.RXDevice != "" {
+	if !UseDefaultDevice(cfg.RXDevice) {
 		dev, err := MatchDevice(capInfos, cfg.RXDevice, true)
 		if err != nil {
 			return nil, err
@@ -103,7 +103,7 @@ func (d *MalgoDevice) Open(cfg StreamConfig) (Stream, error) {
 	playCfg.SampleRate = SampleRate
 	playCfg.PeriodSizeInMilliseconds = uint32(period)
 	playCfg.Periods = 2
-	if cfg.TXDevice != "" {
+	if !UseDefaultDevice(cfg.TXDevice) {
 		dev, err := MatchDevice(playInfos, cfg.TXDevice, false)
 		if err != nil {
 			return nil, err
