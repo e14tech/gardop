@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- `--rx-device` / `--tx-device` accept `default`, a numeric index, or a device name (case-insensitive exact match, then unique substring).
+- `--list-audio-json` prints capture and playback devices as JSON with `index`, `name`, and `is_default`.
+
 ## 0.4.0
 
 - Optional NDJSON live connection telemetry for HamMail and other GUIs, with gardop remaining fully headless.

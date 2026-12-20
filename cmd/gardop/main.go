@@ -26,9 +26,10 @@ func main() {
 	rigAddr := flag.String("rig-addr", "", "rigctld or flrig address (defaults 127.0.0.1:4532 / 127.0.0.1:12345)")
 	call := flag.String("call", "", "station callsign")
 	grid := flag.String("grid", "", "Maidenhead gridsquare")
-	rxDevice := flag.String("rx-device", "", "capture device index or name substring")
-	txDevice := flag.String("tx-device", "", "playback device index or name substring")
+	rxDevice := flag.String("rx-device", "", "capture device: default, index, or name (exact, then unique substring)")
+	txDevice := flag.String("tx-device", "", "playback device: default, index, or name (exact, then unique substring)")
 	listAudio := flag.Bool("list-audio", false, "list capture and playback devices and exit")
+	listAudioJSON := flag.Bool("list-audio-json", false, "list capture and playback devices as JSON and exit")
 	audioBackend := flag.String("audio", "auto", "audio backend: auto|malgo|nosound|wav")
 	txDelayMs := flag.Int("tx-delay-ms", 100, "PTT lead-in delay in milliseconds before the leader")
 	encodeWAV := flag.String("encode-wav", "", "write a 12 kHz ARDOP test frame to this WAV path")
@@ -43,6 +44,14 @@ func main() {
 
 	if *showVersion {
 		fmt.Printf("gardop %s\n", version)
+		return
+	}
+
+	if *listAudioJSON {
+		if err := printAudioDevicesJSON(); err != nil {
+			fmt.Fprintf(os.Stderr, "list-audio-json: %v\n", err)
+			os.Exit(1)
+		}
 		return
 	}
 
@@ -211,6 +220,19 @@ func printAudioDevices() error {
 	if !audio.Available() {
 		fmt.Println("live malgo backend unavailable (CGO disabled or nogardopaudio); using nosound")
 	}
+	return nil
+}
+
+func printAudioDevicesJSON() error {
+	devs, err := audio.ListDevices()
+	if err != nil {
+		return err
+	}
+	raw, err := audio.MarshalDeviceListing(devs)
+	if err != nil {
+		return err
+	}
+	fmt.Println(string(raw))
 	return nil
 }
 

@@ -10,7 +10,7 @@ import (
 type NoSound struct{}
 
 func (n *NoSound) List() ([]DeviceInfo, error) {
-	return []DeviceInfo{{Index: 0, Name: "nosound", Capture: true, Playback: true}}, nil
+	return []DeviceInfo{{Index: 0, Name: "nosound", Capture: true, Playback: true, IsDefault: true}}, nil
 }
 
 func (n *NoSound) Open(cfg StreamConfig) (Stream, error) {

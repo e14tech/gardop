@@ -12,7 +12,7 @@ import (
 type WAVDevice struct{}
 
 func (w *WAVDevice) List() ([]DeviceInfo, error) {
-	return []DeviceInfo{{Index: 0, Name: "wav", Capture: true, Playback: true}}, nil
+	return []DeviceInfo{{Index: 0, Name: "wav", Capture: true, Playback: true, IsDefault: true}}, nil
 }
 
 func (w *WAVDevice) Open(cfg StreamConfig) (Stream, error) {

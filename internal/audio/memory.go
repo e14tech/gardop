@@ -9,7 +9,7 @@ import (
 type MemoryDevice struct{}
 
 func (m *MemoryDevice) List() ([]DeviceInfo, error) {
-	return []DeviceInfo{{Index: 0, Name: "memory", Capture: true, Playback: true}}, nil
+	return []DeviceInfo{{Index: 0, Name: "memory", Capture: true, Playback: true, IsDefault: true}}, nil
 }
 
 func (m *MemoryDevice) Open(StreamConfig) (Stream, error) {
