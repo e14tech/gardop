@@ -48,15 +48,14 @@ No C source file from ardopcf, ardopc, ARDOP_WIN, or another ARDOP
 program is present in this repository. The Go files carry gardop
 package comments and contain no third-party copyright headers.
 
-The modem is a Go implementation of the public ARDOP 1 wire format.
-Several numeric parameters match ardopcf (pflarue/ardop): frame-type
-numbers and payload/RS lengths, the PSK carrier plan, the PSK/QAM
-carrier scale factors 1.2, 0.67, 0.65, 0.4, 0.27, and 0.25, and the
-26000 sample amplitude used as the PSK full-scale value. ardopcf is
-MIT-licensed. The Go modulator synthesizes tones and does not contain
-ardopcf sample-template arrays. This repository does not record whether
-those matching values were taken from ardopcf or chosen independently
-for interoperability.
+The modem is a Go implementation of the ARDOP 1 wire format. Several
+routines closely follow pflarue/ardop (ardopcf) source: CRC-16 and
+CRC-8 bit loops, frame-type parity, ACK/NAK and PingAck quality
+packing, PSK symbol packing, PSK/QAM carrier scale factors, the
+frame-type parameter table, and the ARQ gearshift thresholds and
+shift rules. The Go files are not copies of the C sources, and the
+modulator synthesizes tones rather than using ardopcf sample-template
+arrays. ardopcf's MIT license is reproduced in section 17.
 
 internal/frame/stationid_test.go uses packed callsign wire bytes that
 the test comment attributes to ardopcf test_StationId.c /
@@ -76,6 +75,7 @@ Name:     Go runtime and standard library
 Version:  Go 1.22
 URL:      https://go.dev/
 License:  BSD-3-Clause
+Main:     yes
 Notes:    License files copied from the Go 1.22.2 distribution.
 Source:   LICENSE and PATENTS from the Go 1.22.2 distribution
           https://github.com/golang/go/blob/go1.22.2/LICENSE
@@ -698,6 +698,7 @@ Name:     github.com/gen2brain/malgo
 Version:  v0.11.23
 URL:      https://github.com/gen2brain/malgo
 License:  Unlicense
+Main:     yes
 Notes:    Public domain dedication.
 Source:   LICENSE in github.com/gen2brain/malgo@v0.11.23
           Compiled into ./cmd/gardop only when CGO is enabled.
@@ -737,6 +738,7 @@ Name:     miniaudio
 Version:  v0.11.21
 URL:      https://github.com/mackron/miniaudio
 License:  Unlicense or MIT-0
+Main:     yes
 Notes:    Version from the header in malgo v0.11.23. Dual license:
           Unlicense (public domain) or MIT No Attribution. The header
           says to choose whichever you prefer.
@@ -881,3 +883,45 @@ The heading and notice as they appear in lib/rockliff/rrs.c:
 	during use.
 		Simon Rockliff, 26th June 1991
 */
+
+==============================================================================
+17. ardopcf (pflarue/ardop)
+==============================================================================
+
+Name:     ardopcf
+Version:  pflarue/ardop master
+URL:      https://github.com/pflarue/ardop
+License:  MIT
+Notes:    Several gardop FEC, frame, and gearshift routines closely follow
+          ardopcf source. The MIT license below is copied from the
+          repository LICENSE file.
+Source:   LICENSE in https://github.com/pflarue/ardop
+
+Full LICENSE file:
+
+MIT License
+
+Copyright (c) 2014-2024 Rick Muething, John Wiseman, Peter LaRue
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+This license applied to the ardop software written by the copyright holders
+listed above. It does not apply to the external libraries in the /lib 
+directory of the repository. Each subdirectory there identifies the author of
+that library and the license under which it may be used.

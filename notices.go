@@ -13,3 +13,8 @@ var License string
 //
 //go:embed THIRD_PARTY_LICENSES
 var ThirdParty string
+
+// GoMod is the contents of the repository go.mod file.
+//
+//go:embed go.mod
+var GoMod string

@@ -26,7 +26,7 @@ func licenseOutput() string {
 	fmt.Fprintf(&b, "gardop %s, BSD-3-Clause\n", version)
 	fmt.Fprintf(&b, "%s\n", gardopCopyright())
 	b.WriteByte('\n')
-	b.WriteString(builtWithSummary())
+	b.WriteString(builtWithSummary(componentRows(notices.ThirdParty), false))
 	b.WriteByte('\n')
 	b.WriteString(licenseSummarySep)
 	b.WriteByte('\n')
@@ -49,19 +49,23 @@ func versionOutput() string {
 	fmt.Fprintf(&b, "%s\n", gardopCopyright())
 	b.WriteString("License: BSD-3-Clause\n")
 	b.WriteByte('\n')
-	b.WriteString(builtWithSummary())
+	b.WriteString(builtWithSummary(shortComponentRows(notices.ThirdParty), true))
 	b.WriteByte('\n')
-	b.WriteString("Run gardop -licenses for the full license texts.\n")
+	b.WriteString("Run gardop -licenses for the full list and license texts.\n")
 	return b.String()
 }
 
-func builtWithSummary() string {
+func builtWithSummary(rows []licenseRow, shortGoName bool) string {
 	var b strings.Builder
 	b.WriteString("Built with:\n")
 	tw := tabwriter.NewWriter(&b, 0, 0, 2, ' ', 0)
 	fmt.Fprintln(tw, "component\tversion\tlicense")
-	for _, row := range componentRows(notices.ThirdParty) {
-		fmt.Fprintf(tw, "%s\t%s\t%s\n", row.name, row.version, row.license)
+	for _, row := range rows {
+		name := row.name
+		if shortGoName && strings.HasPrefix(row.name, "Go runtime") {
+			name = "Go"
+		}
+		fmt.Fprintf(tw, "%s\t%s\t%s\n", name, row.version, row.license)
 	}
 	_ = tw.Flush()
 	return b.String()
@@ -80,6 +84,7 @@ func gardopCopyright() string {
 
 type licenseRow struct {
 	name, version, license string
+	main                   bool
 }
 
 func componentRows(text string) []licenseRow {
@@ -106,11 +111,64 @@ func componentRows(text string) []licenseRow {
 			row.version = strings.TrimSpace(strings.TrimPrefix(line, "Version:"))
 		case strings.HasPrefix(line, "License:"):
 			row.license = strings.TrimSpace(strings.TrimPrefix(line, "License:"))
+		case strings.HasPrefix(line, "Main:"):
+			row.main = strings.EqualFold(strings.TrimSpace(strings.TrimPrefix(line, "Main:")), "yes")
 		case strings.HasPrefix(line, "Notes:") || strings.HasPrefix(line, "Source:"):
 			flush()
 		}
 	}
 	flush()
+	return out
+}
+
+// shortComponentRows keeps the Go row, every Main entry whose name is a
+// direct go.mod module, and miniaudio. Versions still come from the same
+// THIRD_PARTY_LICENSES rows as the full table.
+func shortComponentRows(text string) []licenseRow {
+	modules := goModModules(notices.GoMod)
+	var out []licenseRow
+	for _, row := range componentRows(text) {
+		if !row.main {
+			continue
+		}
+		if strings.HasPrefix(row.name, "Go runtime") || row.name == "miniaudio" || modules[row.name] {
+			out = append(out, row)
+		}
+	}
+	return out
+}
+
+func goModModules(mod string) map[string]bool {
+	out := map[string]bool{}
+	inRequire := false
+	sc := bufio.NewScanner(strings.NewReader(mod))
+	for sc.Scan() {
+		line := strings.TrimSpace(sc.Text())
+		if line == "require (" {
+			inRequire = true
+			continue
+		}
+		if inRequire && line == ")" {
+			inRequire = false
+			continue
+		}
+		if !inRequire {
+			if strings.HasPrefix(line, "require ") {
+				fields := strings.Fields(strings.TrimPrefix(line, "require "))
+				if len(fields) > 0 {
+					out[fields[0]] = true
+				}
+			}
+			continue
+		}
+		if line == "" || strings.HasPrefix(line, "//") {
+			continue
+		}
+		fields := strings.Fields(line)
+		if len(fields) > 0 {
+			out[fields[0]] = true
+		}
+	}
 	return out
 }
 

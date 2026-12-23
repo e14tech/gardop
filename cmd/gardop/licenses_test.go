@@ -37,6 +37,16 @@ func TestLicenseOutput(t *testing.T) {
 	}
 
 	table := summaryTable(summary)
+	rows := tableRows(table)
+	want := componentRows(notices.ThirdParty)
+	if len(rows) != len(want) {
+		t.Fatalf("full table has %d entries, want %d", len(rows), len(want))
+	}
+	for _, row := range want {
+		if !tableHasModuleVersion(table, row.name, row.version) {
+			t.Errorf("full table is missing entry %s %s", row.name, row.version)
+		}
+	}
 	if !tableHas(table, "Go") {
 		t.Fatal("summary table does not mention Go")
 	}
@@ -50,6 +60,53 @@ func TestLicenseOutput(t *testing.T) {
 		t.Fatal("summary table does not mark standard-library pieces as with Go")
 	}
 
+	checkGoModModules(t, table)
+}
+
+func TestVersionOutput(t *testing.T) {
+	out := versionOutput()
+	lines := strings.Split(strings.TrimSuffix(out, "\n"), "\n")
+	wantFirst := "gardop " + version
+	if len(lines) == 0 || lines[0] != wantFirst {
+		t.Fatalf("first line = %q, want %q", lines[0], wantFirst)
+	}
+	if strings.Contains(out, notices.License) {
+		t.Fatal("-version output must not include the full LICENSE text")
+	}
+	if strings.Contains(out, notices.ThirdParty) {
+		t.Fatal("-version output must not include the full THIRD_PARTY_LICENSES text")
+	}
+	if !strings.Contains(out, "Copyright (c) 2026, Josh") {
+		t.Fatal("-version is missing the copyright line")
+	}
+	if !strings.Contains(out, "License: BSD-3-Clause") {
+		t.Fatal("-version is missing License: BSD-3-Clause")
+	}
+	table := summaryTable(out)
+	if table == "" {
+		t.Fatal("-version output does not contain the Built with table")
+	}
+	rows := tableRows(table)
+	if len(rows) != 3 {
+		t.Fatalf("-version table has %d rows, want 3: %q", len(rows), table)
+	}
+	if !strings.HasPrefix(rows[0], "Go ") && rows[0] != "Go" && !strings.Contains(rows[0], "Go") {
+		t.Fatalf("first short row = %q, want Go", rows[0])
+	}
+	if !strings.Contains(rows[0], runtime.Version()) {
+		t.Fatalf("Go row = %q, want version %s", rows[0], runtime.Version())
+	}
+	if !tableHas(table, "github.com/gen2brain/malgo") || !tableHas(table, "miniaudio") {
+		t.Fatal("-version table is missing malgo or miniaudio")
+	}
+	checkGoModModules(t, table)
+	if !strings.HasSuffix(out, "Run gardop -licenses for the full list and license texts.\n") {
+		t.Fatal("-version output is missing the full-list hint")
+	}
+}
+
+func checkGoModModules(t *testing.T, table string) {
+	t.Helper()
 	_, file, _, ok := runtime.Caller(0)
 	if !ok {
 		t.Fatal("runtime.Caller failed")
@@ -97,37 +154,6 @@ func TestLicenseOutput(t *testing.T) {
 	}
 }
 
-func TestVersionOutput(t *testing.T) {
-	out := versionOutput()
-	lines := strings.Split(strings.TrimSuffix(out, "\n"), "\n")
-	wantFirst := "gardop " + version
-	if len(lines) == 0 || lines[0] != wantFirst {
-		t.Fatalf("first line = %q, want %q", lines[0], wantFirst)
-	}
-	if strings.Contains(out, notices.License) {
-		t.Fatal("-version output must not include the full LICENSE text")
-	}
-	if strings.Contains(out, notices.ThirdParty) {
-		t.Fatal("-version output must not include the full THIRD_PARTY_LICENSES text")
-	}
-	table := summaryTable(out)
-	if table == "" {
-		t.Fatal("-version output does not contain the Built with table")
-	}
-	if table != summaryTable(licenseSummary(licenseOutput())) {
-		t.Fatal("-version table differs from -licenses table")
-	}
-	if !tableHas(table, "Go") || !tableHas(table, "miniaudio") {
-		t.Fatal("-version table is missing Go or miniaudio")
-	}
-	if !tableHas(table, runtime.Version()) {
-		t.Fatalf("-version table does not show the build Go version %s", runtime.Version())
-	}
-	if !strings.HasSuffix(out, "Run gardop -licenses for the full license texts.\n") {
-		t.Fatal("-version output is missing the full-texts hint")
-	}
-}
-
 func summaryTable(summary string) string {
 	i := strings.Index(summary, "Built with:\n")
 	if i < 0 {
@@ -142,6 +168,17 @@ func summaryTable(summary string) string {
 		lines = append(lines, line)
 	}
 	return strings.Join(lines, "\n")
+}
+
+func tableRows(table string) []string {
+	var rows []string
+	for i, line := range strings.Split(table, "\n") {
+		if i == 0 || strings.TrimSpace(line) == "" {
+			continue
+		}
+		rows = append(rows, line)
+	}
+	return rows
 }
 
 func tableHas(table, needle string) bool {
