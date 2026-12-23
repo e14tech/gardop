@@ -1,54 +1,35 @@
 package main
 
 import (
+	"bufio"
 	"fmt"
 	"io"
+	"runtime"
 	"strings"
 	"text/tabwriter"
 
 	notices "github.com/e14tech/gardop"
 )
 
-type licenseComponent struct {
-	name    string
-	version string
-	license string
-}
+const licenseSummarySep = "--------"
 
-// licenseComponents is the Built with table shared by -version and -licenses.
-var licenseComponents = []licenseComponent{
-	{"Go runtime and standard library", "Go 1.22.2", "BSD-3-Clause"},
-	{"Sun math code (1993)", "Go 1.22.2", "Sun notice"},
-	{"Sun math code (2004)", "Go 1.22.2", "Sun notice"},
-	{"Cephes math code", "Cephes 2.8", "Cephes notice"},
-	{"Lucent / Vita Nuova runtime routines", "Go 1.22.2", "MIT"},
-	{"fiat-crypto (edwards25519)", "v0.0.9", "BSD-3-Clause"},
-	{"fiat-crypto (nistec)", "v0.0.9", "BSD-3-Clause"},
-	{"MD5 assembly", "Go 1.22.2", "public domain"},
-	{"CRC32 ppc64le assembly", "Go 1.22.2", "BSD-3-Clause"},
-	{"golang.org/x/crypto", "Go 1.22.2", "BSD-3-Clause"},
-	{"golang.org/x/net", "Go 1.22.2", "BSD-3-Clause"},
-	{"golang.org/x/sys", "Go 1.22.2", "BSD-3-Clause"},
-	{"golang.org/x/text", "Go 1.22.2", "BSD-3-Clause"},
-	{"github.com/gen2brain/malgo", "v0.11.23", "Unlicense"},
-	{"miniaudio", "v0.11.21", "Unlicense or MIT-0"},
-	{"Simon Rockliff Reed-Solomon", "1989/1991", "Rockliff notice"},
+func printLicenses(w io.Writer) {
+	fmt.Fprint(w, licenseOutput())
 }
 
 func printVersion(w io.Writer) {
-	fmt.Fprintf(w, "gardop %s\n", version)
-	writeLicenseSummary(w)
-	fmt.Fprintln(w, "Run gardop -licenses for the full license texts.")
+	fmt.Fprint(w, versionOutput())
 }
 
-func printLicenses(w io.Writer) {
-	fmt.Fprint(w, licensesText())
-}
-
-func licensesText() string {
+func licenseOutput() string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "gardop %s\n", version)
-	writeLicenseSummary(&b)
+	fmt.Fprintf(&b, "gardop %s, BSD-3-Clause\n", version)
+	fmt.Fprintf(&b, "%s\n", gardopCopyright())
+	b.WriteByte('\n')
+	b.WriteString(builtWithSummary())
+	b.WriteByte('\n')
+	b.WriteString(licenseSummarySep)
+	b.WriteByte('\n')
 	b.WriteByte('\n')
 	b.WriteString(notices.License)
 	if !strings.HasSuffix(notices.License, "\n") {
@@ -62,16 +43,80 @@ func licensesText() string {
 	return b.String()
 }
 
-// writeLicenseSummary prints the copyright, license, and Built with table
-// used by both -version and -licenses.
-func writeLicenseSummary(w io.Writer) {
-	fmt.Fprintln(w, "Copyright (c) 2026, Josh")
-	fmt.Fprintln(w, "License: BSD-3-Clause")
-	fmt.Fprintln(w, "Built with:")
-	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(tw, "Component\tVersion\tLicense")
-	for _, c := range licenseComponents {
-		fmt.Fprintf(tw, "%s\t%s\t%s\n", c.name, c.version, c.license)
+func versionOutput() string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "gardop %s\n", version)
+	fmt.Fprintf(&b, "%s\n", gardopCopyright())
+	b.WriteString("License: BSD-3-Clause\n")
+	b.WriteByte('\n')
+	b.WriteString(builtWithSummary())
+	b.WriteByte('\n')
+	b.WriteString("Run gardop -licenses for the full license texts.\n")
+	return b.String()
+}
+
+func builtWithSummary() string {
+	var b strings.Builder
+	b.WriteString("Built with:\n")
+	tw := tabwriter.NewWriter(&b, 0, 0, 2, ' ', 0)
+	fmt.Fprintln(tw, "component\tversion\tlicense")
+	for _, row := range componentRows(notices.ThirdParty) {
+		fmt.Fprintf(tw, "%s\t%s\t%s\n", row.name, row.version, row.license)
 	}
 	_ = tw.Flush()
+	return b.String()
+}
+
+func gardopCopyright() string {
+	sc := bufio.NewScanner(strings.NewReader(notices.License))
+	for sc.Scan() {
+		line := strings.TrimSpace(sc.Text())
+		if strings.HasPrefix(line, "Copyright") {
+			return line
+		}
+	}
+	return "Copyright (c) 2026, Josh"
+}
+
+type licenseRow struct {
+	name, version, license string
+}
+
+func componentRows(text string) []licenseRow {
+	var out []licenseRow
+	var row licenseRow
+	flush := func() {
+		if row.name == "" {
+			return
+		}
+		if strings.HasPrefix(row.name, "Go runtime") {
+			row.version = runtime.Version()
+		}
+		out = append(out, row)
+		row = licenseRow{}
+	}
+	sc := bufio.NewScanner(strings.NewReader(text))
+	for sc.Scan() {
+		line := sc.Text()
+		switch {
+		case strings.HasPrefix(line, "Name:"):
+			flush()
+			row.name = strings.TrimSpace(strings.TrimPrefix(line, "Name:"))
+		case strings.HasPrefix(line, "Version:"):
+			row.version = strings.TrimSpace(strings.TrimPrefix(line, "Version:"))
+		case strings.HasPrefix(line, "License:"):
+			row.license = strings.TrimSpace(strings.TrimPrefix(line, "License:"))
+		case strings.HasPrefix(line, "Notes:") || strings.HasPrefix(line, "Source:"):
+			flush()
+		}
+	}
+	flush()
+	return out
+}
+
+func licenseSummary(out string) string {
+	if i := strings.Index(out, "\n"+licenseSummarySep+"\n"); i >= 0 {
+		return out[:i]
+	}
+	return out
 }
