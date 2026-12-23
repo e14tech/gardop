@@ -36,14 +36,20 @@ func main() {
 	decodeWAV := flag.String("decode-wav", "", "decode an ARDOP frame from this WAV path")
 	frameType := flag.String("frame", "4FSK.200.50S", "frame type name or hex for -encode-wav")
 	payload := flag.String("payload", "gardop", "payload text for -encode-wav data frames")
-	showVersion := flag.Bool("version", false, "print version and exit")
+	showVersion := flag.Bool("version", false, "print version and license summary, then exit")
+	showLicenses := flag.Bool("licenses", false, "print license summary and full license texts, then exit")
 	statusJSON := flag.Bool("status-json", false, "emit NDJSON telemetry on stdout (logs stay on stderr)")
 	statusAddr := flag.String("status-addr", "", "optional TCP address for NDJSON monitor clients (e.g. 127.0.0.1:8517)")
 	fftHz := flag.Float64("fft-hz", status.DefaultFFTHz, "waterfall FFT emission rate in Hz (0 disables FFT lines)")
 	flag.Parse()
 
 	if *showVersion {
-		fmt.Printf("gardop %s\n", version)
+		printVersion(os.Stdout)
+		return
+	}
+
+	if *showLicenses {
+		printLicenses(os.Stdout)
 		return
 	}
 

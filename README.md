@@ -107,7 +107,8 @@ Useful flags:
 | `--status-json` | Emit NDJSON telemetry on stdout (default off). Human-readable logs stay on stderr |
 | `--status-addr` | Optional TCP listen address for NDJSON monitors, e.g. `127.0.0.1:8517` |
 | `--fft-hz 12` | Waterfall FFT emission rate in Hz when telemetry is enabled (`0` disables FFT lines) |
-| `--version` | Print `gardop 0.4.0` |
+| `--version` | Print `gardop 0.4.0`, copyright, license, and the short Built with table |
+| `--licenses` | Print the full license summary and the full LICENSE and THIRD_PARTY_LICENSES texts |
 
 `--rig none` is a no-op controller for VOX or offline use. After transmit, gardop drains the playback buffer before dropping PTT and blanks receive for about 75 ms so rig AGC recovery does not false-trigger leader detection. malgo period buffers stay in the 20–40 ms range so audio plus CAT latency fits ARDOP ACK turnaround.
 
@@ -203,3 +204,5 @@ v0.2.1 `ardopcf` interop is unchanged: callsign/SSID packing, leader/sync, 4FSK 
 ## License
 
 BSD 3-Clause. See `LICENSE`.
+
+See `THIRD_PARTY_LICENSES` for the licenses of components compiled into the gardop binary, and include that file together with `LICENSE` when sharing a built binary. `gardop -version` prints the copyright, `License: BSD-3-Clause`, and a short Built with table of Go, malgo, and miniaudio. `gardop -licenses` prints the full component table and the full license texts.

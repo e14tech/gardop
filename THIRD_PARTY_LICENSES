@@ -1,0 +1,927 @@
+gardop third-party licenses
+===========================
+
+This file reproduces the license notices for third-party components that
+are compiled into the gardop binary built from ./cmd/gardop. If you share
+a built gardop binary, include this file together with LICENSE.
+
+gardop itself is licensed under the BSD 3-Clause License. See LICENSE.
+
+How this list was built
+-----------------------
+
+The Go module list comes from go.mod:
+
+    github.com/gen2brain/malgo v0.11.23
+
+Compiled packages were checked with go list -deps ./cmd/... for GOOS
+linux, darwin, windows, and freebsd, with CGO_ENABLED=1 (the default
+live-audio build) and with CGO_ENABLED=0.
+
+Results:
+
+- github.com/gen2brain/malgo v0.11.23 is compiled only when CGO is
+  enabled. A CGO_ENABLED=0 build uses the pure-Go nosound stub and does
+  not include malgo or miniaudio.
+- The Go runtime and standard library are linked into every build.
+  go.mod requires Go 1.22. The license texts below were copied from the
+  Go 1.22.2 source distribution. LICENSE and PATENTS are identical in
+  Go 1.22.0 and Go 1.22.2.
+- CGO builds also compile C code: Go runtime/cgo, and miniaudio from
+  the malgo module (miniaudio.c, miniaudio.h, malgo.h). On Linux,
+  macOS, and FreeBSD, the standard library package net also uses cgo.
+  malgo links -ldl, -lpthread, and -lm on Linux and FreeBSD. Those
+  system libraries, and the operating-system audio APIs that miniaudio
+  loads at run time, are not copied into this repository.
+- Standard-library vendor trees golang.org/x/crypto, golang.org/x/net,
+  golang.org/x/sys, and golang.org/x/text are compiled into every
+  checked build. Their LICENSE and PATENTS files in Go 1.22.2 are
+  identical to the Go LICENSE and PATENTS reproduced in section 1.
+
+License texts below were copied from the module source at the versions
+named above, or from the matching Go distribution files.
+
+Copied or ported source in this repository
+------------------------------------------
+
+No C source file from ardopcf, ardopc, ARDOP_WIN, or another ARDOP
+program is present in this repository. The Go files carry gardop
+package comments and contain no third-party copyright headers.
+
+The modem is a Go implementation of the ARDOP 1 wire format. Several
+routines closely follow pflarue/ardop (ardopcf) source: CRC-16 and
+CRC-8 bit loops, frame-type parity, ACK/NAK and PingAck quality
+packing, PSK symbol packing, PSK/QAM carrier scale factors, the
+frame-type parameter table, and the ARQ gearshift thresholds and
+shift rules. The Go files are not copies of the C sources, and the
+modulator synthesizes tones rather than using ardopcf sample-template
+arrays. ardopcf's MIT license is reproduced in section 17.
+
+internal/frame/stationid_test.go uses packed callsign wire bytes that
+the test comment attributes to ardopcf test_StationId.c /
+CompressCallsign(). Those hex strings were not found in the current
+pflarue/ardop test/ardop/test_StationId.c file.
+
+internal/fec is a Go Reed-Solomon codec. The generator-polynomial and
+systematic encoder loops follow the Rockliff encoder that ardopcf
+ships as lib/rockliff/rrs.c, and rs.go names that encoder. The
+Rockliff notice is reproduced in section 16.
+
+==============================================================================
+1. Go runtime and standard library
+==============================================================================
+
+Name:     Go runtime and standard library
+Version:  Go 1.22
+URL:      https://go.dev/
+License:  BSD-3-Clause
+Main:     yes
+Notes:    License files copied from the Go 1.22.2 distribution.
+Source:   LICENSE and PATENTS from the Go 1.22.2 distribution
+          https://github.com/golang/go/blob/go1.22.2/LICENSE
+          https://github.com/golang/go/blob/go1.22.2/PATENTS
+          The same LICENSE and PATENTS texts are shipped in
+          src/vendor/golang.org/x/crypto, src/vendor/golang.org/x/net,
+          src/vendor/golang.org/x/sys, and src/vendor/golang.org/x/text.
+
+LICENSE
+-------
+
+Copyright (c) 2009 The Go Authors. All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are
+met:
+
+   * Redistributions of source code must retain the above copyright
+notice, this list of conditions and the following disclaimer.
+   * Redistributions in binary form must reproduce the above
+copyright notice, this list of conditions and the following disclaimer
+in the documentation and/or other materials provided with the
+distribution.
+   * Neither the name of Google Inc. nor the names of its
+contributors may be used to endorse or promote products derived from
+this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+"AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
+A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
+OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
+LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
+THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+PATENTS
+-------
+
+Additional IP Rights Grant (Patents)
+
+"This implementation" means the copyrightable works distributed by
+Google as part of the Go project.
+
+Google hereby grants to You a perpetual, worldwide, non-exclusive,
+no-charge, royalty-free, irrevocable (except as stated in this section)
+patent license to make, have made, use, offer to sell, sell, import,
+transfer and otherwise run, modify and propagate the contents of this
+implementation of Go, where such license applies only to those patent
+claims, both currently owned or controlled by Google and acquired in
+the future, licensable by Google that are necessarily infringed by this
+implementation of Go.  This grant does not include claims that would be
+infringed only as a consequence of further modification of this
+implementation.  If you or your agent or exclusive licensee institute or
+order or agree to the institution of patent litigation against any
+entity (including a cross-claim or counterclaim in a lawsuit) alleging
+that this implementation of Go or any code incorporated within this
+implementation of Go constitutes direct or contributory patent
+infringement, or inducement of patent infringement, then any patent
+rights granted to you under this License for this implementation of Go
+shall terminate as of the date such litigation is filed.
+
+==============================================================================
+2. Go standard library: Sun Microsystems math code (1993 notice)
+==============================================================================
+
+Name:     Sun math (1993)
+Version:  with Go
+URL:      https://go.dev/
+License:  Sun notice
+Notes:    fdlibm / msun routines used by package math. Use, copy, modify,
+          and distribute freely provided that this notice is preserved.
+          License texts copied from the Go 1.22.2 distribution.
+Source:   src/math/sqrt.go in Go 1.22.2. The same 1993 notice appears in
+          other compiled math files, including acosh.go, asinh.go, atanh.go,
+          cbrt.go, erf.go, expm1.go, j0.go, j1.go, jn.go, lgamma.go, log.go,
+          log1p.go, and remainder.go.
+
+The notice as it appears in src/math/sqrt.go:
+
+// ====================================================
+// Copyright (C) 1993 by Sun Microsystems, Inc. All rights reserved.
+//
+// Developed at SunPro, a Sun Microsystems, Inc. business.
+// Permission to use, copy, modify, and distribute this
+// software is freely granted, provided that this notice
+// is preserved.
+// ====================================================
+
+==============================================================================
+3. Go standard library: Sun Microsystems math code (2004 notice)
+==============================================================================
+
+Name:     Sun math (2004)
+Version:  with Go
+URL:      https://go.dev/
+License:  Sun notice
+Notes:    fdlibm / msun exp routine used by package math. Use, copy, modify,
+          and distribute freely provided that this notice is preserved.
+          License texts copied from the Go 1.22.2 distribution.
+Source:   src/math/exp.go in Go 1.22.2
+
+The notice as it appears in src/math/exp.go:
+
+// ====================================================
+// Copyright (C) 2004 by Sun Microsystems, Inc. All rights reserved.
+//
+// Permission to use, copy, modify, and distribute this
+// software is freely granted, provided that this notice
+// is preserved.
+// ====================================================
+
+==============================================================================
+4. Go standard library: Cephes / Stephen L. Moshier math code
+==============================================================================
+
+Name:     Cephes math
+Version:  Cephes 2.8
+URL:      https://go.dev/
+License:  Cephes notice
+Notes:    Cephes Math Library routines used by package math, as shipped in
+          Go 1.22.2. The notice says the code may be used freely but comes
+          with no support or guarantee. License texts copied from the
+          Go 1.22.2 distribution.
+Source:   src/math/gamma.go in Go 1.22.2. The same notice appears in
+          compiled files atan.go, sin.go, tan.go, and tanh.go.
+
+The notice as it appears in src/math/gamma.go:
+
+// Cephes Math Library Release 2.8:  June, 2000
+// Copyright 1984, 1987, 1989, 1992, 2000 by Stephen L. Moshier
+//
+// The readme file at http://netlib.sandia.gov/cephes/ says:
+//    Some software in this archive may be from the book _Methods and
+// Programs for Mathematical Functions_ (Prentice-Hall or Simon & Schuster
+// International, 1989) or from the Cephes Mathematical Library, a
+// commercial product. In either event, it is copyrighted by the author.
+// What you see here may be used freely but it comes with no support or
+// guarantee.
+//
+//   The two known misprints in the book are repaired here in the
+// source listings for the gamma function and the incomplete beta
+// integral.
+//
+//   Stephen L. Moshier
+//   moshier@na-net.ornl.gov
+
+==============================================================================
+5. Go runtime: Lucent / Vita Nuova memmove and related routines
+==============================================================================
+
+Name:     Lucent memmove
+Version:  with Go
+URL:      https://go.dev/
+License:  MIT
+Notes:    Inferno libkern memmove, memclr, and related runtime routines,
+          as shipped in Go 1.22.2. License texts copied from the
+          Go 1.22.2 distribution.
+Source:   src/runtime/memmove_amd64.s in Go 1.22.2. The same copyright
+          notice and permission text appear in other architecture-specific
+          runtime files, including memmove_386.s, memmove_arm.s,
+          memclr_arm.s, vlop_386.s, vlop_arm.s, and vlrt.go.
+
+The notice as it appears in src/runtime/memmove_amd64.s:
+
+// Derived from Inferno's libkern/memmove-386.s (adapted for amd64)
+// https://bitbucket.org/inferno-os/inferno-os/src/master/libkern/memmove-386.s
+//
+//         Copyright © 1994-1999 Lucent Technologies Inc. All rights reserved.
+//         Revisions Copyright © 2000-2007 Vita Nuova Holdings Limited (www.vitanuova.com).  All rights reserved.
+//         Portions Copyright 2009 The Go Authors. All rights reserved.
+//
+// Permission is hereby granted, free of charge, to any person obtaining a copy
+// of this software and associated documentation files (the "Software"), to deal
+// in the Software without restriction, including without limitation the rights
+// to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+// copies of the Software, and to permit persons to whom the Software is
+// furnished to do so, subject to the following conditions:
+//
+// The above copyright notice and this permission notice shall be included in
+// all copies or substantial portions of the Software.
+//
+// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+// IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+// FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.  IN NO EVENT SHALL THE
+// AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+// LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+// OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+// THE SOFTWARE.
+
+==============================================================================
+6. Go standard library: fiat-crypto (edwards25519)
+==============================================================================
+
+Name:     fiat-crypto
+Version:  v0.0.9
+URL:      https://github.com/mit-plv/fiat-crypto
+License:  BSD-style
+Notes:    Generated field arithmetic, commit 23d2dbc, as shipped in Go 1.22.2.
+          The BSD-style license is reproduced in the source comment.
+          License texts copied from the Go 1.22.2 distribution.
+Source:   src/crypto/internal/edwards25519/scalar.go in Go 1.22.2
+          Package crypto/internal/edwards25519 is linked into ./cmd/gardop.
+
+The notice as it appears in src/crypto/internal/edwards25519/scalar.go:
+
+// fiat-crypto code comes under the following license.
+//
+//     Copyright (c) 2015-2020 The fiat-crypto Authors. All rights reserved.
+//
+//     Redistribution and use in source and binary forms, with or without
+//     modification, are permitted provided that the following conditions are
+//     met:
+//
+//         1. Redistributions of source code must retain the above copyright
+//         notice, this list of conditions and the following disclaimer.
+//
+//     THIS SOFTWARE IS PROVIDED BY the fiat-crypto authors "AS IS"
+//     AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO,
+//     THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR
+//     PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL Berkeley Software Design,
+//     Inc. BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL,
+//     EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO,
+//     PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR
+//     PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF
+//     LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING
+//     NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
+//     SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+==============================================================================
+7. Go standard library: fiat-crypto (nistec)
+==============================================================================
+
+Name:     fiat-crypto nistec
+Version:  v0.0.9
+URL:      https://github.com/mit-plv/fiat-crypto
+License:  BSD-style
+Notes:    Generated NIST curve arithmetic, as shipped in Go 1.22.2.
+          The BSD-style license is reproduced in the package README.
+          License texts copied from the Go 1.22.2 distribution.
+Source:   src/crypto/internal/nistec/fiat/README in Go 1.22.2
+          Package crypto/internal/nistec/fiat is linked into ./cmd/gardop.
+
+The notice as it appears in src/crypto/internal/nistec/fiat/README:
+
+fiat-crypto code comes under the following license.
+
+    Copyright (c) 2015-2020 The fiat-crypto Authors. All rights reserved.
+
+    Redistribution and use in source and binary forms, with or without
+    modification, are permitted provided that the following conditions are
+    met:
+
+        1. Redistributions of source code must retain the above copyright
+        notice, this list of conditions and the following disclaimer.
+
+    THIS SOFTWARE IS PROVIDED BY the fiat-crypto authors "AS IS"
+    AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO,
+    THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR
+    PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL Berkeley Software Design,
+    Inc. BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL,
+    EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO,
+    PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR
+    PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF
+    LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING
+    NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
+    SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+==============================================================================
+8. Go standard library: MD5 assembly
+==============================================================================
+
+Name:     MD5 assembly
+Version:  with Go
+URL:      https://go.dev/
+License:  public domain
+Notes:    MD5 block routines as shipped in Go 1.22.2. Public domain
+          dedication by Marc Bevand. License texts copied from the
+          Go 1.22.2 distribution.
+Source:   src/crypto/md5/md5block_amd64.s in Go 1.22.2. Package crypto/md5
+          is linked into ./cmd/gardop. Architecture-specific copies of the
+          same dedication appear in md5block_386.s, md5block_ppc64x.s, and
+          md5block_s390x.s.
+
+The notice as it appears in src/crypto/md5/md5block_amd64.s:
+
+// Original source:
+//	http://www.zorinaq.com/papers/md5-amd64.html
+//	http://www.zorinaq.com/papers/md5-amd64.tar.bz2
+//
+// Translated from Perl generating GNU assembly into
+// #defines generating 6a assembly by the Go Authors.
+
+#include "textflag.h"
+
+// MD5 optimized for AMD64.
+//
+// Author: Marc Bevand <bevand_m (at) epita.fr>
+// Licence: I hereby disclaim the copyright on this code and place it
+// in the public domain.
+
+==============================================================================
+9. Go standard library: CRC32 ppc64le assembly
+==============================================================================
+
+Name:     CRC32 ppc64le
+Version:  with Go
+URL:      https://github.com/antonblanchard/crc32-vpmsum
+License:  BSD-3-Clause
+Notes:    CRC32 VPMSUM routines for ppc64le, as shipped in Go 1.22.2.
+          The source comment states that the original work was dual
+          licensed under GPL and Apache 2, and that IBM contributed this
+          Go port under the Go license. License texts copied from the
+          Go 1.22.2 distribution.
+Source:   src/hash/crc32/crc32_ppc64le.s in Go 1.22.2. This file is
+          compiled only for GOARCH ppc64le. Package hash/crc32 is linked
+          into ./cmd/gardop on every GOOS checked.
+
+The notice as it appears in src/hash/crc32/crc32_ppc64le.s:
+
+// The vectorized implementation found below is a derived work
+// from code written by Anton Blanchard <anton@au.ibm.com> found
+// at https://github.com/antonblanchard/crc32-vpmsum.  The original
+// is dual licensed under GPL and Apache 2.  As the copyright holder
+// for the work, IBM has contributed this new work under
+// the golang license.
+
+// Changes include porting to Go assembler with modifications for
+// the Go ABI for ppc64le.
+
+==============================================================================
+10. Go standard library vendor: golang.org/x/crypto
+==============================================================================
+
+Name:     golang.org/x/crypto
+Version:  with Go
+URL:      https://pkg.go.dev/golang.org/x/crypto
+License:  BSD-3-Clause
+Notes:    Vendored in the Go standard library. License texts copied from
+          the Go 1.22.2 distribution.
+Source:   src/vendor/golang.org/x/crypto/LICENSE and PATENTS in Go 1.22.2
+          Packages compiled into ./cmd/gardop include chacha20,
+          chacha20poly1305, cryptobyte, hkdf, internal/alias, and
+          internal/poly1305. The LICENSE and PATENTS texts match the
+          Go LICENSE and PATENTS in section 1.
+
+Full LICENSE file:
+
+Copyright (c) 2009 The Go Authors. All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are
+met:
+
+   * Redistributions of source code must retain the above copyright
+notice, this list of conditions and the following disclaimer.
+   * Redistributions in binary form must reproduce the above
+copyright notice, this list of conditions and the following disclaimer
+in the documentation and/or other materials provided with the
+distribution.
+   * Neither the name of Google Inc. nor the names of its
+contributors may be used to endorse or promote products derived from
+this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+"AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
+A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
+OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
+LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
+THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+Full PATENTS file:
+
+Additional IP Rights Grant (Patents)
+
+"This implementation" means the copyrightable works distributed by
+Google as part of the Go project.
+
+Google hereby grants to You a perpetual, worldwide, non-exclusive,
+no-charge, royalty-free, irrevocable (except as stated in this section)
+patent license to make, have made, use, offer to sell, sell, import,
+transfer and otherwise run, modify and propagate the contents of this
+implementation of Go, where such license applies only to those patent
+claims, both currently owned or controlled by Google and acquired in
+the future, licensable by Google that are necessarily infringed by this
+implementation of Go.  This grant does not include claims that would be
+infringed only as a consequence of further modification of this
+implementation.  If you or your agent or exclusive licensee institute or
+order or agree to the institution of patent litigation against any
+entity (including a cross-claim or counterclaim in a lawsuit) alleging
+that this implementation of Go or any code incorporated within this
+implementation of Go constitutes direct or contributory patent
+infringement, or inducement of patent infringement, then any patent
+rights granted to you under this License for this implementation of Go
+shall terminate as of the date such litigation is filed.
+
+==============================================================================
+11. Go standard library vendor: golang.org/x/net
+==============================================================================
+
+Name:     golang.org/x/net
+Version:  with Go
+URL:      https://pkg.go.dev/golang.org/x/net
+License:  BSD-3-Clause
+Notes:    Vendored in the Go standard library. License texts copied from
+          the Go 1.22.2 distribution.
+Source:   src/vendor/golang.org/x/net/LICENSE and PATENTS in Go 1.22.2
+          Packages compiled into ./cmd/gardop include dns/dnsmessage,
+          http/httpguts, http/httpproxy, http2/hpack, and idna.
+          darwin and freebsd builds also compile net/route. The LICENSE
+          and PATENTS texts match the Go LICENSE and PATENTS in section 1.
+
+Full LICENSE file:
+
+Copyright (c) 2009 The Go Authors. All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are
+met:
+
+   * Redistributions of source code must retain the above copyright
+notice, this list of conditions and the following disclaimer.
+   * Redistributions in binary form must reproduce the above
+copyright notice, this list of conditions and the following disclaimer
+in the documentation and/or other materials provided with the
+distribution.
+   * Neither the name of Google Inc. nor the names of its
+contributors may be used to endorse or promote products derived from
+this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+"AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
+A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
+OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
+LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
+THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+Full PATENTS file:
+
+Additional IP Rights Grant (Patents)
+
+"This implementation" means the copyrightable works distributed by
+Google as part of the Go project.
+
+Google hereby grants to You a perpetual, worldwide, non-exclusive,
+no-charge, royalty-free, irrevocable (except as stated in this section)
+patent license to make, have made, use, offer to sell, sell, import,
+transfer and otherwise run, modify and propagate the contents of this
+implementation of Go, where such license applies only to those patent
+claims, both currently owned or controlled by Google and acquired in
+the future, licensable by Google that are necessarily infringed by this
+implementation of Go.  This grant does not include claims that would be
+infringed only as a consequence of further modification of this
+implementation.  If you or your agent or exclusive licensee institute or
+order or agree to the institution of patent litigation against any
+entity (including a cross-claim or counterclaim in a lawsuit) alleging
+that this implementation of Go or any code incorporated within this
+implementation of Go constitutes direct or contributory patent
+infringement, or inducement of patent infringement, then any patent
+rights granted to you under this License for this implementation of Go
+shall terminate as of the date such litigation is filed.
+
+==============================================================================
+12. Go standard library vendor: golang.org/x/sys
+==============================================================================
+
+Name:     golang.org/x/sys
+Version:  with Go
+URL:      https://pkg.go.dev/golang.org/x/sys
+License:  BSD-3-Clause
+Notes:    Vendored in the Go standard library. License texts copied from
+          the Go 1.22.2 distribution.
+Source:   src/vendor/golang.org/x/sys/LICENSE and PATENTS in Go 1.22.2
+          Package cpu is compiled into ./cmd/gardop. The LICENSE and
+          PATENTS texts match the Go LICENSE and PATENTS in section 1.
+
+Full LICENSE file:
+
+Copyright (c) 2009 The Go Authors. All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are
+met:
+
+   * Redistributions of source code must retain the above copyright
+notice, this list of conditions and the following disclaimer.
+   * Redistributions in binary form must reproduce the above
+copyright notice, this list of conditions and the following disclaimer
+in the documentation and/or other materials provided with the
+distribution.
+   * Neither the name of Google Inc. nor the names of its
+contributors may be used to endorse or promote products derived from
+this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+"AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
+A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
+OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
+LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
+THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+Full PATENTS file:
+
+Additional IP Rights Grant (Patents)
+
+"This implementation" means the copyrightable works distributed by
+Google as part of the Go project.
+
+Google hereby grants to You a perpetual, worldwide, non-exclusive,
+no-charge, royalty-free, irrevocable (except as stated in this section)
+patent license to make, have made, use, offer to sell, sell, import,
+transfer and otherwise run, modify and propagate the contents of this
+implementation of Go, where such license applies only to those patent
+claims, both currently owned or controlled by Google and acquired in
+the future, licensable by Google that are necessarily infringed by this
+implementation of Go.  This grant does not include claims that would be
+infringed only as a consequence of further modification of this
+implementation.  If you or your agent or exclusive licensee institute or
+order or agree to the institution of patent litigation against any
+entity (including a cross-claim or counterclaim in a lawsuit) alleging
+that this implementation of Go or any code incorporated within this
+implementation of Go constitutes direct or contributory patent
+infringement, or inducement of patent infringement, then any patent
+rights granted to you under this License for this implementation of Go
+shall terminate as of the date such litigation is filed.
+
+==============================================================================
+13. Go standard library vendor: golang.org/x/text
+==============================================================================
+
+Name:     golang.org/x/text
+Version:  with Go
+URL:      https://pkg.go.dev/golang.org/x/text
+License:  BSD-3-Clause
+Notes:    Vendored in the Go standard library. License texts copied from
+          the Go 1.22.2 distribution.
+Source:   src/vendor/golang.org/x/text/LICENSE and PATENTS in Go 1.22.2
+          Packages compiled into ./cmd/gardop include transform,
+          secure/bidirule, unicode/bidi, and unicode/norm. The LICENSE
+          and PATENTS texts match the Go LICENSE and PATENTS in section 1.
+
+Full LICENSE file:
+
+Copyright (c) 2009 The Go Authors. All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are
+met:
+
+   * Redistributions of source code must retain the above copyright
+notice, this list of conditions and the following disclaimer.
+   * Redistributions in binary form must reproduce the above
+copyright notice, this list of conditions and the following disclaimer
+in the documentation and/or other materials provided with the
+distribution.
+   * Neither the name of Google Inc. nor the names of its
+contributors may be used to endorse or promote products derived from
+this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+"AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
+A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
+OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
+LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
+THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+Full PATENTS file:
+
+Additional IP Rights Grant (Patents)
+
+"This implementation" means the copyrightable works distributed by
+Google as part of the Go project.
+
+Google hereby grants to You a perpetual, worldwide, non-exclusive,
+no-charge, royalty-free, irrevocable (except as stated in this section)
+patent license to make, have made, use, offer to sell, sell, import,
+transfer and otherwise run, modify and propagate the contents of this
+implementation of Go, where such license applies only to those patent
+claims, both currently owned or controlled by Google and acquired in
+the future, licensable by Google that are necessarily infringed by this
+implementation of Go.  This grant does not include claims that would be
+infringed only as a consequence of further modification of this
+implementation.  If you or your agent or exclusive licensee institute or
+order or agree to the institution of patent litigation against any
+entity (including a cross-claim or counterclaim in a lawsuit) alleging
+that this implementation of Go or any code incorporated within this
+implementation of Go constitutes direct or contributory patent
+infringement, or inducement of patent infringement, then any patent
+rights granted to you under this License for this implementation of Go
+shall terminate as of the date such litigation is filed.
+
+==============================================================================
+14. github.com/gen2brain/malgo
+==============================================================================
+
+Name:     github.com/gen2brain/malgo
+Version:  v0.11.23
+URL:      https://github.com/gen2brain/malgo
+License:  Unlicense
+Main:     yes
+Notes:    Public domain dedication.
+Source:   LICENSE in github.com/gen2brain/malgo@v0.11.23
+          Compiled into ./cmd/gardop only when CGO is enabled.
+
+Full LICENSE file:
+
+This is free and unencumbered software released into the public domain.
+
+Anyone is free to copy, modify, publish, use, compile, sell, or
+distribute this software, either in source code form or as a compiled
+binary, for any purpose, commercial or non-commercial, and by any
+means.
+
+In jurisdictions that recognize copyright laws, the author or authors
+of this software dedicate any and all copyright interest in the
+software to the public domain. We make this dedication for the benefit
+of the public at large and to the detriment of our heirs and
+successors. We intend this dedication to be an overt act of
+relinquishment in perpetuity of all present and future rights to this
+software under copyright law.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.
+IN NO EVENT SHALL THE AUTHORS BE LIABLE FOR ANY CLAIM, DAMAGES OR
+OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE,
+ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR
+OTHER DEALINGS IN THE SOFTWARE.
+
+For more information, please refer to [http://unlicense.org]
+
+==============================================================================
+15. miniaudio (vendored in github.com/gen2brain/malgo)
+==============================================================================
+
+Name:     miniaudio
+Version:  v0.11.21
+URL:      https://github.com/mackron/miniaudio
+License:  Unlicense or MIT-0
+Main:     yes
+Notes:    Version from the header in malgo v0.11.23. Dual license:
+          Unlicense (public domain) or MIT No Attribution. The header
+          says to choose whichever you prefer.
+Source:   license statements at the end of miniaudio.h in
+          github.com/gen2brain/malgo@v0.11.23
+          Compiled into ./cmd/gardop only when CGO is enabled.
+          miniaudio.h also contains dr_wav, dr_flac, dr_mp3, and related
+          decoder sources generated into that same header. Those sources
+          do not carry a separate license block in this copy of the header;
+          the license statements below are the ones the header provides.
+
+Header identification:
+
+/*
+Audio playback and capture library. Choice of public domain or MIT-0. See license statements at the end of this file.
+miniaudio - v0.11.21 - 2023-11-15
+
+David Reid - mackron@gmail.com
+
+Website:       https://miniaud.io
+Documentation: https://miniaud.io/docs
+GitHub:        https://github.com/mackron/miniaudio
+
+License statements at the end of miniaudio.h:
+
+/*
+This software is available as a choice of the following licenses. Choose
+whichever you prefer.
+
+===============================================================================
+ALTERNATIVE 1 - Public Domain (www.unlicense.org)
+===============================================================================
+This is free and unencumbered software released into the public domain.
+
+Anyone is free to copy, modify, publish, use, compile, sell, or distribute this
+software, either in source code form or as a compiled binary, for any purpose,
+commercial or non-commercial, and by any means.
+
+In jurisdictions that recognize copyright laws, the author or authors of this
+software dedicate any and all copyright interest in the software to the public
+domain. We make this dedication for the benefit of the public at large and to
+the detriment of our heirs and successors. We intend this dedication to be an
+overt act of relinquishment in perpetuity of all present and future rights to
+this software under copyright law.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN
+ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
+WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+For more information, please refer to <http://unlicense.org/>
+
+===============================================================================
+ALTERNATIVE 2 - MIT No Attribution
+===============================================================================
+Copyright 2023 David Reid
+
+Permission is hereby granted, free of charge, to any person obtaining a copy of
+this software and associated documentation files (the "Software"), to deal in
+the Software without restriction, including without limitation the rights to
+use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies
+of the Software, and to permit persons to whom the Software is furnished to do
+so.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+*/
+
+==============================================================================
+16. Simon Rockliff Reed-Solomon encoder (ported algorithm)
+==============================================================================
+
+Name:     Rockliff Reed-Solomon
+Version:  1989/1991
+URL:      https://github.com/pflarue/ardop
+License:  Rockliff notice
+Notes:    The program may be freely modified and/or given to whoever
+          wants it, provided the author's name is left in the comments
+          heading the program. Algorithm as shipped in ardopcf
+          lib/rockliff/rrs.c.
+Source:   lib/rockliff/rrs.c in pflarue/ardop (ardopcf). gardop does not
+          contain rrs.c. internal/fec/rs.go is a Go implementation whose
+          generator and encoder loops follow that Rockliff encoder, and
+          the source comment names it.
+
+The heading and notice as they appear in lib/rockliff/rrs.c:
+
+/*	Written by Simon Rockliff 1989/1991
+	downloaded from www.jjj.de/crs4 2024
+	Modified by Peter LaRue 2024 for use in ardopcf
+
+	This program is an encoder/decoder for Reed-Solomon codes. Encoding is in
+	systematic form, decoding via the Berlekamp iterative algorithm.
+	In the present form , the constants mm, nn, tt, and kk=nn-2tt must be
+	specified  (the double letters are used simply to avoid clashes with
+	other n,k,t used in other programs into which this was incorporated!)
+	Also, the irreducible polynomial used to generate GF(2**mm) must also be
+	entered -- these can be found in Lin and Costello, and also Clark and Cain.
+
+	The representation of the elements of GF(2**m) is either in index form,
+	where the number is the power of the primitive element alpha, which is
+	convenient for multiplication (add the powers modulo 2**m-1) or in
+	polynomial form, where the bits represent the coefficients of the
+	polynomial representation of the number, which is the most convenient form
+	for addition.  The two forms are swapped between via lookup tables.
+	This leads to fairly messy looking expressions, but unfortunately, there
+	is no easy alternative when working with Galois arithmetic.
+
+	The code is not written in the most elegant way, but to the best
+	of my knowledge, (no absolute guarantees!), it works.
+	However, when including it into a simulation program, you may want to do
+	some conversion of global variables (used here because I am lazy!) to
+	local variables where appropriate, and passing parameters (eg array
+	addresses) to the functions  may be a sensible move to reduce the number
+	of global variables and thus decrease the chance of a bug being introduced.
+
+	This program does not handle erasures at present, but should not be hard
+	to adapt to do this, as it is just an adjustment to the Berlekamp-Massey
+	algorithm. It also does not attempt to decode past the BCH bound -- see
+	Blahut "Theory and practice of error control codes" for how to do this.
+
+		Simon Rockliff, University of Adelaide   21/9/89
+
+	26/6/91 Slight modifications to remove a compiler dependent bug which hadn't
+		previously surfaced. A few extra comments added for clarity.
+		Appears to all work fine, ready for posting to net!
+
+		Notice
+		--------
+	This program may be freely modified and/or given to whoever wants it.
+	A condition of such distribution is that the author's contribution be
+	acknowledged by his name being left in the comments heading the program,
+	however no responsibility is accepted for any financial or other loss which
+	may result from some unforseen errors or malfunctioning of the program
+	during use.
+		Simon Rockliff, 26th June 1991
+*/
+
+==============================================================================
+17. ardopcf (pflarue/ardop)
+==============================================================================
+
+Name:     ardopcf
+Version:  pflarue/ardop master
+URL:      https://github.com/pflarue/ardop
+License:  MIT
+Notes:    Several gardop FEC, frame, and gearshift routines closely follow
+          ardopcf source. The MIT license below is copied from the
+          repository LICENSE file.
+Source:   LICENSE in https://github.com/pflarue/ardop
+
+Full LICENSE file:
+
+MIT License
+
+Copyright (c) 2014-2024 Rick Muething, John Wiseman, Peter LaRue
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+This license applied to the ardop software written by the copyright holders
+listed above. It does not apply to the external libraries in the /lib 
+directory of the repository. Each subdirectory there identifies the author of
+that library and the license under which it may be used.

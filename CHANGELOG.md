@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- `--licenses` prints gardop's full license summary and the full texts in `LICENSE` and `THIRD_PARTY_LICENSES`.
+- `--version` still starts with `gardop 0.4.0`, then prints the copyright, license, and a short Built with table of Go, malgo, and miniaudio.
 - `--rx-device` / `--tx-device` accept `default`, a numeric index, or a device name (case-insensitive exact match, then unique substring).
 - `--list-audio-json` prints capture and playback devices as JSON with `index`, `name`, and `is_default`.
 
